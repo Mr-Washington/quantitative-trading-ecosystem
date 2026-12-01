@@ -4,13 +4,13 @@ Baseline rules for the Project 1 simulated exchange. This is the behavior docume
 
 If a rule is in [Rules already decided](#rules-already-decided), an implementation must do that, and a reader should be able to predict the result. If it is in [Not permitted in v1](#not-permitted-in-v1), do not build it in this project. If it is in [Deferred to a later milestone](#deferred-to-a-later-milestone), it is planned and not specified. If it is in [Open questions](#open-questions), it is not decided, and this rulebook does not answer it.
 
-Implementation has not started. Project-level defaults live in [Config](../Config/README.md). The engine does not read them yet.
+Project-level defaults live in [Config](../Config/README.md). The Market package loads them through `market.config`.
 
 ## Predicting one order
 
 A participant submits an order. The gateway validates it and assigns an ID.
 
-Validation rejects an off-tick price and a non-positive price before the book changes. Off-tick means the price is not a multiple of the configured tick size. An invalid order does not change the book. The valid path is different: the matching engine matches the order, then the residual rule is applied, then accounts are updated, then events are published.
+Validation rejects an off-tick price, a non-positive price, insufficient available buying power or shares, and a market buy when the ask book is empty, before the book changes. Off-tick means the price is not a multiple of the configured tick size. An invalid order does not change the book. The valid path is different: the matching engine matches the order, then the residual rule is applied, then accounts are updated, then events are published (`OrderAccepted`, then any `TradeExecuted`).
 
 The incoming order matches eligible opposite-side orders until it cannot match further. A match may be a full fill, a partial fill, or a trade against more than one counterparty. The execution price is the resting order's price.
 
@@ -28,7 +28,9 @@ Cancelling an order removes its remaining quantity from the book. A repeated can
 
 A trade decreases buyer cash and increases buyer holdings. It increases seller cash and decreases seller holdings. That is the pre-fee transfer. Buyer and seller position changes offset. Buyer and seller cash transfers offset before fees.
 
-The account is a cash account. Buying power is 1:1 with equity, and there is no margin. Equity's exact composition is not specified, so the numeric buying-power check is not yet predictable. Short sales are not represented.
+Mark-to-market is position times last trade price for the symbol, or the scenario starting price when no trade has occurred yet. How the scenario starting price is chosen may change later; the mark rule still uses whatever that configured start is until a trade exists. Equity is `(cash + mark_to_market) * buying_power_ratio`. Buying power is `equity - mark_to_market`. The ratio is configurable (`1` behaves like a cash account; `2` is 2× margin-style). Each agent starts with a configured cash endowment (default 1,000,000). Open orders reserve buying power or shares. Short sales are not represented.
+
+On the valid path, after matching, the residual rule, and account updates, the event log publishes `OrderAccepted` first, then zero or more `TradeExecuted` events in fill order. `OrderAccepted` carries remaining quantity so consumers can tell whether anything rested; there is no separate resting event.
 
 The instrument is the stock `JPM`. Prices are integer ticks. Tick size defaults to 1 and is configurable. Price bands use limit-up limit-down. The limit-state length, reference window, and band width have defaults. What happens when a limit state ends is not decided, so this walkthrough states no resume action.
 
@@ -58,8 +60,13 @@ The remaining gaps are the [open questions](#open-questions).
 - Quantities are integer units.
 - Minimum quantity and maximum quantity are configurable parameters. No values are chosen, so they do not yet constrain an order.
 - An order distinguishes original quantity, executed quantity, and remaining quantity.
-- Side and status use enumerations, not free strings. The trading rules use two sides: buy and sell. Status labels are not named.
-- The gateway assigns IDs. The identifier format is not chosen.
+- Side and status use enumerations, not free strings. The trading rules use two sides: buy and sell.
+- Order status labels are: `REJECTED`, `OPEN`, `PARTIALLY_FILLED`, `FILLED`, `CANCELLED`.
+- The gateway assigns order IDs. Identifier formats use `|` as the field delimiter:
+  - Participant ID: `{strategy_name}{n}` (for example `StatArb1`). `n` increments per agent that uses that strategy.
+  - Order ID: `{participant_id}|{symbol}|{simulated_timestamp}|{sequence}`
+  - Trade ID: `{original_qty}x{fill_qty}|{simulated_timestamp}|{sequence}` where `fill_qty` is this trade's executed quantity (for example `100x40|1234|7` for a buy-100 that fills 40).
+  - Event ID: `{simulated_timestamp}|{sequence}`
 
 ### Clock and events
 
@@ -69,7 +76,9 @@ The remaining gaps are the [open questions](#open-questions).
 - Simulated timestamps stay separate from real processing timestamps.
 - The controller sends **wake** commands to participants. Participants decide whether to submit or cancel; they do not advance the clock.
 - When multiple participants are due at the same simulated timestamp, wake order is a **seeded random permute** of those participants. Orders and cancels from a wake are applied before the next wake at that timestamp.
-- The explicit exchange events are `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, and `TradeExecuted`.
+- The explicit exchange events are `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, and `TradeExecuted`. There is no separate resting event.
+- On the valid path, after matching, the residual rule, and account updates, publish `OrderAccepted` first, then each `TradeExecuted` in fill order.
+- `OrderAccepted` means the order passed validation and entered matching. Its payload includes remaining quantity after the residual rule so a consumer can see whether quantity rested on the book.
 
 ### Lifecycle
 
@@ -79,7 +88,7 @@ The remaining gaps are the [open questions](#open-questions).
 4. Otherwise match.
 5. Apply the residual-order rule.
 6. Update accounts.
-7. Publish events.
+7. Publish events (`OrderAccepted`, then any `TradeExecuted`).
 
 No invalid order changes the book.
 
@@ -108,16 +117,22 @@ No invalid order changes the book.
 
 ### Accounts, at the level already fixed
 
-- The account is a cash account. There is no margin.
-- Buying power is 1:1 with equity.
+- Buying power ratio is configurable. Ratio `1` is cash-style; ratio `2` is 2× margin-style. Other positive ratios are allowed by config.
+- Mark-to-market for a symbol is `position * last_trade_price`. If no trade has occurred yet, use the scenario starting price as the mark. How that starting price is chosen may change later.
+- Equity is `(cash + mark_to_market) * buying_power_ratio`.
+- Buying power is `equity - mark_to_market`. With ratio `1` this equals cash. With ratio `2` it equals `2 * cash + mark_to_market`.
+- Each agent starts with a configured cash endowment. The default is 1,000,000.
 - Short sales are not represented. There are no brokers to borrow shares.
-- The ledger tracks cash, holdings, and fills.
+- The ledger tracks cash, holdings, reserved buying power, reserved shares, open orders, and fills.
 - A trade decreases buyer cash and increases buyer holdings, and increases seller cash and decreases seller holdings, before fees.
 - Buyer and seller position changes offset.
 - Buyer and seller cash transfers offset before fees.
-- Open orders affect what a participant may submit next.
-- Equity's exact composition is not specified. No mark-to-market formula is stated.
-- How reserved funds are calculated is not specified.
+- Open orders reserve capacity and reduce what a participant may submit next:
+  - Limit buy: reserve `price * remaining_quantity` against buying power.
+  - Limit sell: reserve `remaining_quantity` shares.
+  - Market buy: reserve `best_ask * quantity`. If the ask book is empty, reject the order.
+  - On fill or cancel, release or reduce the matching reserve.
+- Available buying power for a new buy is buying power minus reserved buying power. Available shares for a new sell are position minus reserved shares.
 - Remaining quantity is never negative.
 - Fill quantity never exceeds either order's remaining quantity.
 - Trade quantities reconcile with executed order quantities.
@@ -155,10 +170,5 @@ Latency is named only as a later study topic. No latency model is deferred into 
 
 Do not answer these in code unless Michael decides them.
 
-- Which labels the status enumeration uses. The rules require an enumeration and do not name the values.
-- Whether `OrderAccepted` is published before `TradeExecuted`. The valid path publishes events after matching, the residual rule, and the account update. The invalid path rejects. The relative order of the valid-path events is not fixed.
-- Identifier format. Orders, trades, events, and participants have IDs. How those IDs are formed is not chosen.
-- Equity's exact composition. Buying power is 1:1 with equity, and no mark-to-market formula is stated.
-- How reserved funds are calculated.
 - How the 5% LULD band rounds onto integer ticks.
 - What happens when an LULD limit state ends and trading resumes. The limit-state length is 15 seconds by default. No resume action is specified. Behavior while a limit state is in effect was not stated, so none is implied.

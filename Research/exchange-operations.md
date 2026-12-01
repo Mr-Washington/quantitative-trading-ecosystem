@@ -49,19 +49,22 @@ sequenceDiagram
   participant E as EventLog
   P->>S: SubmitOrder
   S->>G: deliver
-  G->>G: validate tick qty side
+  G->>G: validate tick qty side reserves
   G->>M: accepted order with ID
   loop while eligible opposite liquidity
     M->>B: peek best opposite
     M->>B: consume fill qty or STP cancel resting
     M->>A: apply pre-fee cash and holdings
-    M->>E: TradeExecuted
   end
   M->>B: rest limit residual or cancel market residual
-  M->>E: OrderAccepted and related events
+  M->>A: adjust reserves open orders
+  M->>E: OrderAccepted
+  loop each fill in order
+    M->>E: TradeExecuted
+  end
 ```
 
-The relative order of `OrderAccepted` and `TradeExecuted` on the valid path is not decided. The diagram shows trades during the match loop and acceptance afterward as one readable layout, not as a fixed publish order. See the rulebook open questions.
+Publish order on the valid path is fixed: after matching, the residual rule, and account updates, emit `OrderAccepted` first, then each `TradeExecuted` in fill order. `OrderAccepted` includes remaining quantity; there is no separate resting event.
 
 ## Per-component operations
 
@@ -75,8 +78,10 @@ Decided validation before the book changes:
 
 - Off-tick prices (not a multiple of configured tick size).
 - Non-positive prices.
+- Insufficient available buying power or available shares after existing reserves.
+- Market buy when the ask book is empty.
 
-Later, once configured: minimum and maximum quantity. Identifier format is open.
+Later, once configured: minimum and maximum quantity. Identifier formats are in the [rulebook](exchange-rulebook.md#prices-bands-quantities-and-identity).
 
 ### Matching engine
 
@@ -112,19 +117,34 @@ Structure and M2 APIs are in [data-models-and-invariants.md](data-models-and-inv
 
 ### Accounts
 
-**Does:** apply pre-fee cash and holdings transfers on each trade; track open orders for later submit checks.
+**Does:** apply pre-fee cash and holdings transfers on each trade; compute mark-to-market, equity, and buying power; reserve and release buying power or shares for open orders; track open orders for later submit checks.
 
 **Must not:** apply fees or position limits in v1 until accounting is correct (those are deferred). Represent short sales.
 
 Decided transfers: a trade decreases buyer cash and increases buyer holdings; it increases seller cash and decreases seller holdings. Buyer and seller position changes offset. Buyer and seller cash transfers offset before fees.
 
-Still open: equity's exact composition, and how reserved funds are calculated. Open orders affect what a participant may submit next, but the numeric reserve formula is not specified.
+Decided buying power:
+
+- Mark-to-market is `position * last_trade_price`, or scenario starting price if no trade yet.
+- Equity is `(cash + mark_to_market) * buying_power_ratio`.
+- Buying power is `equity - mark_to_market`.
+- Agents start with configured cash (default 1,000,000).
+
+Decided reserves:
+
+- Limit buy: `price * remaining_quantity` against buying power.
+- Limit sell: `remaining_quantity` shares.
+- Market buy: `best_ask * quantity`; reject if the ask book is empty.
+- Fill or cancel releases or reduces the matching reserve.
+- Available buying power = buying power − reserved buying power. Available shares = position − reserved shares.
 
 ### Event log and market data
 
 **Does:** record explicit events; later publish snapshots (and incremental updates only if needed) so a consumer can rebuild the book.
 
-Explicit event types: `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, `TradeExecuted`.
+Explicit event types: `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, `TradeExecuted`. No separate resting event.
+
+Valid-path publish order: `OrderAccepted`, then each `TradeExecuted` in fill order. `OrderAccepted` payload includes remaining quantity after the residual rule.
 
 Replay of the same inputs must reproduce the same final state. Same configuration, seed, and initial conditions reproduce the same event history and final state.
 

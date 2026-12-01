@@ -2,27 +2,28 @@
 
 Starting entities only. Add a field when a feature requires it. Do not add fields in advance.
 
-Identifier format is not chosen. See the [rulebook](exchange-rulebook.md).
+Identifier formats are decided in the [rulebook](exchange-rulebook.md#prices-bands-quantities-and-identity). Fields use `|` as the delimiter.
 
 ## Entities
 
 ### Order
 
-- Order ID
-- Participant ID
+- Order ID (`{participant_id}|{symbol}|{simulated_timestamp}|{sequence}`)
+- Participant ID (`{strategy_name}{n}`)
 - Side
 - Order type (limit or market)
 - Price
 - Original quantity
 - Executed quantity
 - Remaining quantity
+- Status (`REJECTED`, `OPEN`, `PARTIALLY_FILLED`, `FILLED`, `CANCELLED`)
 - Arrival sequence
 
-Original quantity, executed quantity, and remaining quantity stay distinct. Side and order type are enumerations, not free strings. Only limit orders rest in the book.
+Original quantity, executed quantity, and remaining quantity stay distinct. Side, order type, and status are enumerations, not free strings. Only limit orders rest in the book.
 
 ### Trade
 
-- Trade ID
+- Trade ID (`{original_qty}x{fill_qty}|{simulated_timestamp}|{sequence}`; `fill_qty` is this trade's quantity)
 - Resting order ID
 - Incoming order ID
 - Execution price
@@ -43,20 +44,22 @@ Concrete structure and Milestone 2 APIs are below under [Order book structure](#
 
 - Cash balance
 - Position
-- Reserved funds
+- Reserved buying power
+- Reserved shares
 - Open orders
+- Buying power ratio (from config)
 
-The account is a cash account. Buying power is 1:1 with equity, and there is no margin. How reserved funds are calculated is still open. Equity's exact composition is not specified.
+Mark-to-market is `position * last_trade_price`, or scenario starting price if no trade yet. Equity is `(cash + mark_to_market) * buying_power_ratio`. Buying power is `equity - mark_to_market`. Starting cash defaults to 1,000,000 per agent. Reserve rules are in the [rulebook](exchange-rulebook.md#accounts-at-the-level-already-fixed).
 
 ### MarketEvent
 
-- Event ID
+- Event ID (`{simulated_timestamp}|{sequence}`)
 - Event type
 - Simulated timestamp
 - Sequence number
 - Payload
 
-The explicit exchange event types are `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, and `TradeExecuted`. Controller **wake** commands coordinate participants on the simulated clock; they are not exchange book events.
+The explicit exchange event types are `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, and `TradeExecuted`. There is no separate resting event. On the valid path, publish `OrderAccepted` (with remaining quantity) before any `TradeExecuted`. Controller **wake** commands coordinate participants on the simulated clock; they are not exchange book events.
 
 ### MarketSnapshot
 
@@ -80,7 +83,7 @@ The symbol is `JPM`. Tick size defaults to 1 and is configurable. Participant se
 
 Milestone 2 design. Correctness first. Standard library only. No execution in this milestone.
 
-The book is the authoritative store of resting limit orders. Market-order residuals never enter it. Status enumeration labels and identifier format remain open; treat IDs as opaque typed values in prose and in later code.
+The book is the authoritative store of resting limit orders. Market-order residuals never enter it. Status labels and identifier formats are decided in the [rulebook](exchange-rulebook.md); Milestone 2/3 code may still use opaque ints until the gateway milestone adopts the string formats.
 
 ### Internal layout
 

@@ -126,7 +126,7 @@ Recommendation: start with **in-process ledger updates on the match path** for l
 | Snapshots / query | **Aurora** (or DynamoDB if key-value access dominates) | Athena over S3 for analytics |
 | BBO fan-out | **ElastiCache Redis** | Direct stream consumers only (higher fan-out cost) |
 
-Publish from the matcher after each accepted mutation: `OrderAccepted`, `OrderRejected`, `TradeExecuted`, book deltas, simulation ticks. Replay rebuilds state the same way the local engine does.
+Publish from the matcher after each accepted mutation: on the valid path `OrderAccepted` then each `TradeExecuted` in fill order; on the invalid path `OrderRejected`; plus book deltas and simulation ticks. Replay rebuilds state the same way the local engine does.
 
 ### Simulation controller / multi-strategy agents
 

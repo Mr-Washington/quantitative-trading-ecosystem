@@ -26,7 +26,7 @@ Cash and position ledgers, buyer and seller accounting, reservations and buying 
 
 A trade decreases buyer cash and increases buyer holdings. It increases seller cash and decreases seller holdings. That statement is before fees. Fees and position limits are deferred. When they are set, they are configurable and aligned with NYSE. No schedule is chosen.
 
-The account is a cash account. Buying power is 1:1 with equity, and there is no margin. Short sales are not represented. Equity's exact composition, and how reserved funds are calculated, are still open. Open orders affect what a participant may submit next.
+Buying power ratio is configurable (`1` cash-style, `2` margin-style). Equity is `(cash + mark_to_market) * ratio`; buying power is equity minus mark-to-market. Mark uses last trade price, or scenario starting price before any trade. Agents start with configured cash (default 1,000,000). Open orders reserve buying power or shares; available capacity is buying power or position minus those reserves. Short sales are not represented. Details: [rulebook accounts](exchange-rulebook.md#accounts-at-the-level-already-fixed).
 
 ## Market data
 

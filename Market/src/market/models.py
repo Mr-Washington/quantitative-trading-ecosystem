@@ -1,18 +1,18 @@
-"""Orders and related types for the exchange.
+"""Orders, trades, and exchange events.
 
-Identifier format is not chosen in the rulebook. IDs are opaque ints for now.
-Status enumeration labels are not named yet, so this module does not define them.
+Identifier formats use `|` as the field delimiter (see the exchange rulebook).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
-from typing import NewType
+from typing import Any, NewType
 
-OrderId = NewType("OrderId", int)
-ParticipantId = NewType("ParticipantId", int)
-TradeId = NewType("TradeId", int)
+OrderId = NewType("OrderId", str)
+ParticipantId = NewType("ParticipantId", str)
+TradeId = NewType("TradeId", str)
+EventId = NewType("EventId", str)
 
 
 class Side(Enum):
@@ -27,9 +27,25 @@ class OrderType(Enum):
     MARKET = "market"
 
 
+class OrderStatus(Enum):
+    REJECTED = "rejected"
+    OPEN = "open"
+    PARTIALLY_FILLED = "partially_filled"
+    FILLED = "filled"
+    CANCELLED = "cancelled"
+
+
+class EventType(Enum):
+    SUBMIT_ORDER = "SubmitOrder"
+    CANCEL_ORDER = "CancelOrder"
+    ORDER_ACCEPTED = "OrderAccepted"
+    ORDER_REJECTED = "OrderRejected"
+    TRADE_EXECUTED = "TradeExecuted"
+
+
 @dataclass
 class Order:
-    """Resting or incoming order fields required by the book.
+    """Resting or incoming order fields required by the book and gateway.
 
     Original, executed, and remaining quantity stay distinct.
     """
@@ -43,6 +59,7 @@ class Order:
     executed_quantity: int
     remaining_quantity: int
     arrival_sequence: int
+    status: OrderStatus = OrderStatus.OPEN
 
 
 @dataclass(frozen=True)
@@ -55,3 +72,14 @@ class Trade:
     execution_price: int
     quantity: int
     simulated_timestamp: int
+
+
+@dataclass(frozen=True)
+class MarketEvent:
+    """One exchange event. Payload shape depends on event_type."""
+
+    event_id: EventId
+    event_type: EventType
+    simulated_timestamp: int
+    sequence: int
+    payload: dict[str, Any] = field(default_factory=dict)

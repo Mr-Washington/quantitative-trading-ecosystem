@@ -10,17 +10,17 @@ from market.order_book import OrderBook
 
 
 def _limit(
-    order_id: int,
+    order_id: int | str,
     side: Side,
     price: int,
     quantity: int,
     *,
-    participant_id: int = 1,
+    participant_id: int | str = 1,
     arrival_sequence: int = 0,
 ) -> Order:
     return Order(
-        order_id=OrderId(order_id),
-        participant_id=ParticipantId(participant_id),
+        order_id=OrderId(str(order_id)),
+        participant_id=ParticipantId(str(participant_id)),
         side=side,
         order_type=OrderType.LIMIT,
         price=price,
@@ -32,16 +32,16 @@ def _limit(
 
 
 def _market(
-    order_id: int,
+    order_id: int | str,
     side: Side,
     quantity: int,
     *,
-    participant_id: int = 1,
+    participant_id: int | str = 1,
     arrival_sequence: int = 0,
 ) -> Order:
     return Order(
-        order_id=OrderId(order_id),
-        participant_id=ParticipantId(participant_id),
+        order_id=OrderId(str(order_id)),
+        participant_id=ParticipantId(str(participant_id)),
         side=side,
         order_type=OrderType.MARKET,
         price=0,
@@ -68,7 +68,7 @@ def test_limit_buy_rests_when_it_does_not_cross() -> None:
     assert result.rested is True
     assert book.best_bid() == 100
     assert book.best_ask() == 105
-    assert book.get(OrderId(2)) is incoming
+    assert book.get(OrderId("2")) is incoming
 
 
 def test_full_fill_at_resting_price() -> None:
@@ -82,8 +82,8 @@ def test_full_fill_at_resting_price() -> None:
     trade = result.trades[0]
     assert trade.execution_price == 100
     assert trade.quantity == 10
-    assert trade.resting_order_id == OrderId(1)
-    assert trade.incoming_order_id == OrderId(2)
+    assert trade.resting_order_id == OrderId("1")
+    assert trade.incoming_order_id == OrderId("2")
     assert trade.simulated_timestamp == 3
     assert result.rested is False
     assert incoming.executed_quantity == 10
@@ -122,9 +122,9 @@ def test_resting_partial_fill_keeps_queue_position() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert [(t.resting_order_id, t.quantity, t.execution_price) for t in result.trades] == [
-        (OrderId(1), 4, 100)
+        (OrderId("1"), 4, 100)
     ]
-    resting = book.get(OrderId(1))
+    resting = book.get(OrderId("1"))
     assert resting is not None
     assert resting.remaining_quantity == 6
     assert resting.executed_quantity == 4
@@ -149,8 +149,8 @@ def test_better_price_executes_before_worse_price() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert [(t.resting_order_id, t.quantity, t.execution_price) for t in result.trades] == [
-        (OrderId(2), 3, 98),
-        (OrderId(1), 3, 99),
+        (OrderId("2"), 3, 98),
+        (OrderId("1"), 3, 99),
     ]
     assert incoming.remaining_quantity == 0
     assert result.rested is False
@@ -171,13 +171,13 @@ def test_same_price_earlier_order_executes_first() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert [(t.resting_order_id, t.quantity) for t in result.trades] == [
-        (OrderId(1), 4),
-        (OrderId(2), 2),
+        (OrderId("1"), 4),
+        (OrderId("2"), 2),
     ]
-    later = book.get(OrderId(2))
+    later = book.get(OrderId("2"))
     assert later is not None
     assert later.remaining_quantity == 2
-    assert book.get(OrderId(1)) is None
+    assert book.get(OrderId("1")) is None
 
 
 def test_sell_limit_hits_bids_at_or_above_limit() -> None:
@@ -193,7 +193,7 @@ def test_sell_limit_hits_bids_at_or_above_limit() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert [(t.resting_order_id, t.quantity, t.execution_price) for t in result.trades] == [
-        (OrderId(2), 5, 101)
+        (OrderId("2"), 5, 101)
     ]
     assert result.rested is True
     assert incoming.remaining_quantity == 2
@@ -215,10 +215,10 @@ def test_self_trade_cancels_resting_order_and_continues() -> None:
 
     result = MatchingEngine().match(book, incoming)
 
-    assert result.self_trade_cancels == [OrderId(1)]
-    assert book.get(OrderId(1)) is None
+    assert result.self_trade_cancels == [OrderId("1")]
+    assert book.get(OrderId("1")) is None
     assert [(t.resting_order_id, t.quantity, t.execution_price) for t in result.trades] == [
-        (OrderId(2), 5, 100)
+        (OrderId("2"), 5, 100)
     ]
     assert result.rested is False
     assert len(book) == 0
@@ -236,7 +236,7 @@ def test_self_trade_then_ineligible_price_rests_residual() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert result.trades == []
-    assert result.self_trade_cancels == [OrderId(1)]
+    assert result.self_trade_cancels == [OrderId("1")]
     assert result.rested is True
     assert book.best_bid() == 101
     assert book.best_ask() == 102
@@ -250,14 +250,14 @@ def test_fill_quantity_does_not_exceed_either_remaining() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert result.trades[0].quantity == 3
-    resting = book.get(OrderId(1))
+    resting = book.get(OrderId("1"))
     assert resting is not None
     assert resting.remaining_quantity == 7
     assert incoming.executed_quantity == 3
 
 
 def test_same_book_and_order_produce_the_same_trades() -> None:
-    def run() -> list[tuple[int, int, int]]:
+    def run() -> list[tuple[str, int, int]]:
         book = OrderBook()
         _rest(
             book,
@@ -267,10 +267,10 @@ def test_same_book_and_order_produce_the_same_trades() -> None:
         incoming = _limit(3, Side.BUY, price=101, quantity=3, participant_id=1)
         result = MatchingEngine().match(book, incoming, simulated_timestamp=9)
         return [
-            (int(t.trade_id), t.execution_price, t.quantity) for t in result.trades
+            (str(t.trade_id), t.execution_price, t.quantity) for t in result.trades
         ]
 
-    assert run() == run() == [(1, 100, 2), (2, 101, 1)]
+    assert run() == run() == [("3x2|9|1", 100, 2), ("3x1|9|2", 101, 1)]
 
 
 def test_market_buy_walks_asks_at_several_prices() -> None:
@@ -288,11 +288,11 @@ def test_market_buy_walks_asks_at_several_prices() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert [(t.resting_order_id, t.quantity, t.execution_price) for t in result.trades] == [
-        (OrderId(1), 3, 100),
-        (OrderId(2), 3, 101),
+        (OrderId("1"), 3, 100),
+        (OrderId("2"), 3, 101),
     ]
     assert result.rested is False
-    assert OrderId(4) not in book
+    assert OrderId("4") not in book
     assert incoming.executed_quantity == 6
     assert incoming.remaining_quantity == 0
     assert book.best_ask() == 101
@@ -309,7 +309,7 @@ def test_market_order_cancels_unfilled_residual() -> None:
 
     assert [(t.quantity, t.execution_price) for t in result.trades] == [(4, 100)]
     assert result.rested is False
-    assert OrderId(2) not in book
+    assert OrderId("2") not in book
     assert incoming.executed_quantity == 4
     assert incoming.remaining_quantity == 6
     assert book.best_bid() is None
@@ -329,12 +329,12 @@ def test_market_sell_walks_bids_in_price_time_order() -> None:
     result = MatchingEngine().match(book, incoming)
 
     assert [(t.resting_order_id, t.quantity, t.execution_price) for t in result.trades] == [
-        (OrderId(2), 2, 101),
-        (OrderId(3), 2, 101),
-        (OrderId(1), 1, 99),
+        (OrderId("2"), 2, 101),
+        (OrderId("3"), 2, 101),
+        (OrderId("1"), 1, 99),
     ]
     assert result.rested is False
-    assert OrderId(4) not in book
+    assert OrderId("4") not in book
     assert incoming.remaining_quantity == 0
     assert book.depth_at(Side.BUY, 99) == 1
 
@@ -360,5 +360,5 @@ def test_invalid_incoming_order_does_not_change_the_book() -> None:
     with pytest.raises(MatchingError):
         MatchingEngine().match(book, incoming)
 
-    assert book.get(OrderId(1)) is resting
+    assert book.get(OrderId("1")) is resting
     assert len(book) == 1

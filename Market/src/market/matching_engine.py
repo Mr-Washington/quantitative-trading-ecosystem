@@ -60,9 +60,13 @@ class MatchingEngine:
             book.apply_fill(resting.order_id, fill_qty)
             incoming.remaining_quantity -= fill_qty
             incoming.executed_quantity += fill_qty
+            trade_id = TradeId(
+                f"{incoming.original_quantity}x{fill_qty}|"
+                f"{simulated_timestamp}|{self._next_trade_id}"
+            )
             trades.append(
                 Trade(
-                    trade_id=TradeId(self._next_trade_id),
+                    trade_id=trade_id,
                     resting_order_id=resting.order_id,
                     incoming_order_id=incoming.order_id,
                     execution_price=execution_price,
