@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "market"
 version = "0.1.0"
-description = "Project 1 simulated exchange. Order book, matching, gateway, and accounts."
+description = "Project 1 simulated exchange. Order book, matching, gateway, accounts, and simulation controller."
 requires-python = ">=3.11"
 readme = "README.md"
 authors = [{ name = "Michael Washington" }]

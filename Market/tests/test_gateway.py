@@ -138,6 +138,80 @@ def test_market_buy_on_empty_ask_book_rejected() -> None:
     assert len(gw.book) == 0
 
 
+def test_market_sell_on_empty_bid_book_rejected() -> None:
+    gw = _gateway()
+    seller = ParticipantId("Seller1")
+    gw.ledger.ensure_account(seller, position=5)
+
+    result = gw.submit(
+        OrderRequest(
+            participant_id=seller,
+            side=Side.SELL,
+            order_type=OrderType.MARKET,
+            quantity=1,
+            simulated_timestamp=1,
+        )
+    )
+
+    assert result.accepted is False
+    assert result.reason == "market sell rejected: bid book is empty"
+    assert len(gw.book) == 0
+    assert result.events[0].event_type is EventType.ORDER_REJECTED
+
+
+def test_market_buy_walk_stops_at_available_buying_power() -> None:
+    gw = _gateway()
+    buyer = ParticipantId("Buyer1")
+    seller = ParticipantId("Seller1")
+    gw.ledger.ensure_account(buyer, cash=_TEST_CASH)
+    gw.ledger.ensure_account(seller, position=20)
+
+    assert gw.submit(
+        OrderRequest(
+            participant_id=seller,
+            side=Side.SELL,
+            order_type=OrderType.LIMIT,
+            quantity=5,
+            price=100,
+            simulated_timestamp=1,
+        )
+    ).accepted
+    assert gw.submit(
+        OrderRequest(
+            participant_id=seller,
+            side=Side.SELL,
+            order_type=OrderType.LIMIT,
+            quantity=5,
+            price=200,
+            simulated_timestamp=2,
+        )
+    ).accepted
+
+    result = gw.submit(
+        OrderRequest(
+            participant_id=buyer,
+            side=Side.BUY,
+            order_type=OrderType.MARKET,
+            quantity=10,
+            simulated_timestamp=3,
+        )
+    )
+
+    assert result.accepted is True
+    assert result.order is not None
+    assert result.match is not None
+    # Reserve used best ask (100)*10 = 1000; uncapped walk would cost 1500.
+    # Cap fills while spend stays within available BP: 5@100 + 2@200 = 900.
+    assert result.order.executed_quantity == 7
+    assert result.order.remaining_quantity == 3
+    assert result.order.status is OrderStatus.PARTIALLY_FILLED
+    assert gw.ledger.get(buyer) is not None
+    assert gw.ledger.get(buyer).cash == 100
+    assert gw.ledger.positions_and_cash_reconcile() is True
+    assert result.events[0].event_type is EventType.ORDER_ACCEPTED
+    assert all(e.event_type is EventType.TRADE_EXECUTED for e in result.events[1:])
+
+
 def test_reserves_block_second_buy() -> None:
     gw = _gateway()
     buyer = ParticipantId("Buyer1")

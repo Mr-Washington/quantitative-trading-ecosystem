@@ -1,9 +1,9 @@
-# Commented keys only. Not a runnable scenario.
-# Slot for the later sparse-trading comparison.
-# No scenario values are set. Symbol and tick size live in Config/, not here.
+# Sparse-trading scenario knobs for Milestone 5+.
+# Symbol and tick size live in Config/, not here.
+# participant_settings stay unset until Milestone 7.
 
-# random_seed:
-# starting_price:
-# tick_size:
-# session_length:
+random_seed: 456
+starting_price: 100
+# Simulated duration in milliseconds. Default 10 minutes; configurable per scenario.
+session_length_ms: 600000
 # participant_settings:

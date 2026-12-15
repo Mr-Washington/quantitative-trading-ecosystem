@@ -73,11 +73,10 @@ The explicit exchange event types are `SubmitOrder`, `CancelOrder`, `OrderAccept
 
 - Random seed
 - Starting price
-- Tick size
-- Session length
-- Participant settings
+- Session length in simulated milliseconds (default 600,000 = 10 minutes)
+- Participant settings (unset until Milestone 7)
 
-The symbol is `JPM`. Tick size defaults to 1 and is configurable. Participant settings are not given values. Scenario files under `Market/configs/` stay comments only. Project defaults are in `Config/`.
+The symbol is `JPM`. Tick size defaults to 1 and lives in `Config/`, not in scenario files. Scenario files under `Market/configs/` set seed, starting price, and session length. Project defaults are in `Config/`.
 
 ## Order book structure
 

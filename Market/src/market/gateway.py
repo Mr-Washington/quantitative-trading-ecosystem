@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, Protocol
 
 from market.accounts import AccountError, AccountLedger
 from market.config import ExchangeSettings, load_exchange_settings
@@ -29,6 +30,20 @@ from market.order_book import OrderBook, OrderNotFoundError
 
 class GatewayError(Exception):
     """Gateway configuration or internal failure."""
+
+
+class ExchangeEventLog(Protocol):
+    """Sequence source shared with the simulation controller.
+
+    The controller owns the counter. Gateway results append through this hook.
+    """
+
+    def record_exchange(
+        self,
+        event_type: EventType,
+        simulated_timestamp: int,
+        payload: dict[str, Any],
+    ) -> MarketEvent: ...
 
 
 @dataclass(frozen=True)
@@ -75,6 +90,7 @@ class Gateway:
         *,
         tick_size: int,
         symbol: str,
+        event_log: ExchangeEventLog | None = None,
     ) -> None:
         if tick_size <= 0:
             raise GatewayError("tick size must be positive")
@@ -86,6 +102,7 @@ class Gateway:
         self.ledger = ledger
         self.tick_size = tick_size
         self.symbol = symbol
+        self._event_log = event_log
         self._next_sequence = 1
         self._next_event_sequence = 1
         self._orders: dict[OrderId, Order] = {}
@@ -126,10 +143,19 @@ class Gateway:
             )
 
         order = self._accepted_order_shell(request)
+        max_buy_notional = None
+        if (
+            request.side is Side.BUY
+            and request.order_type is OrderType.MARKET
+        ):
+            max_buy_notional = self.ledger.available_buying_power(
+                request.participant_id
+            )
         match = self.engine.match(
             self.book,
             order,
             simulated_timestamp=request.simulated_timestamp,
+            max_buy_notional=max_buy_notional,
         )
         self._apply_match_to_accounts(match)
         self._set_post_match_status(order, match)
@@ -226,6 +252,8 @@ class Gateway:
             if not self.ledger.can_afford_buy(request.participant_id, reserve):
                 return "insufficient available buying power"
         else:
+            if request.order_type is OrderType.MARKET and self.book.best_bid() is None:
+                return "market sell rejected: bid book is empty"
             reserve_shares = self.ledger.required_sell_reserve(request.quantity)
             if not self.ledger.can_afford_sell(request.participant_id, reserve_shares):
                 return "insufficient available shares"
@@ -398,14 +426,19 @@ class Gateway:
         simulated_timestamp: int,
         payload: dict,
     ) -> MarketEvent:
-        sequence = self._next_event_sequence
-        self._next_event_sequence += 1
-        event = MarketEvent(
-            event_id=EventId(f"{simulated_timestamp}|{sequence}"),
-            event_type=event_type,
-            simulated_timestamp=simulated_timestamp,
-            sequence=sequence,
-            payload=payload,
-        )
+        if self._event_log is not None:
+            event = self._event_log.record_exchange(
+                event_type, simulated_timestamp, payload
+            )
+        else:
+            sequence = self._next_event_sequence
+            self._next_event_sequence += 1
+            event = MarketEvent(
+                event_id=EventId(f"{simulated_timestamp}|{sequence}"),
+                event_type=event_type,
+                simulated_timestamp=simulated_timestamp,
+                sequence=sequence,
+                payload=payload,
+            )
         self.events.append(event)
         return event

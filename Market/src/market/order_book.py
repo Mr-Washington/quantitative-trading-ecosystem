@@ -161,6 +161,16 @@ class OrderBook:
         quantity = sum(self._orders_by_id[oid].remaining_quantity for oid in queue)
         return PriceLevelSnapshot(price=price, quantity=quantity, order_count=len(queue))
 
+    def resting_orders(self, side: Side) -> list[Order]:
+        """Resting orders, best price first, earliest arrival first within a price."""
+        levels = self._levels_for(side)
+        prices = sorted(levels.keys(), reverse=(side is Side.BUY))
+        orders: list[Order] = []
+        for price in prices:
+            for order_id in levels[price]:
+                orders.append(self._orders_by_id[order_id])
+        return orders
+
     def levels(self, side: Side) -> list[PriceLevelSnapshot]:
         """Price levels for one side, best price first."""
         levels = self._levels_for(side)

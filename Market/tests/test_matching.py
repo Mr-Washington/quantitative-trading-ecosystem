@@ -351,6 +351,26 @@ def test_market_order_on_empty_book_does_not_rest() -> None:
     assert incoming.remaining_quantity == 5
 
 
+def test_market_buy_stops_when_max_buy_notional_exhausted() -> None:
+    book = OrderBook()
+    _rest(book, _limit(1, Side.SELL, price=100, quantity=5, participant_id=2))
+    _rest(book, _limit(2, Side.SELL, price=200, quantity=5, participant_id=2))
+    incoming = _market(3, Side.BUY, quantity=10, participant_id=1)
+
+    result = MatchingEngine().match(book, incoming, max_buy_notional=1000)
+
+    # 5@100 spends 500; remaining budget 500 affords 2@200 (not 5).
+    assert [(t.quantity, t.execution_price) for t in result.trades] == [
+        (5, 100),
+        (2, 200),
+    ]
+    assert result.rested is False
+    assert incoming.executed_quantity == 7
+    assert incoming.remaining_quantity == 3
+    assert book.best_ask() == 200
+    assert book.depth_at(Side.SELL, 200) == 3
+
+
 def test_invalid_incoming_order_does_not_change_the_book() -> None:
     book = OrderBook()
     resting = _limit(1, Side.SELL, price=100, quantity=5, participant_id=2)

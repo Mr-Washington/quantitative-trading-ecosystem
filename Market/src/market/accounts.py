@@ -131,6 +131,9 @@ class AccountLedger:
     def get(self, participant_id: ParticipantId) -> Account | None:
         return self._accounts.get(participant_id)
 
+    def participant_ids(self) -> list[ParticipantId]:
+        return list(self._accounts)
+
     def mark_price(self) -> int:
         if self._last_trade_price is not None:
             return self._last_trade_price

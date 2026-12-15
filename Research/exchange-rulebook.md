@@ -10,13 +10,13 @@ Project-level defaults live in [Config](../Config/README.md). The Market package
 
 A participant submits an order. The gateway validates it and assigns an ID.
 
-Validation rejects an off-tick price, a non-positive price, insufficient available buying power or shares, and a market buy when the ask book is empty, before the book changes. Off-tick means the price is not a multiple of the configured tick size. An invalid order does not change the book. The valid path is different: the matching engine matches the order, then the residual rule is applied, then accounts are updated, then events are published (`OrderAccepted`, then any `TradeExecuted`).
+Validation rejects an off-tick price, a non-positive price, insufficient available buying power or shares, a market buy when the ask book is empty, and a market sell when the bid book is empty, before the book changes. Off-tick means the price is not a multiple of the configured tick size. An invalid order does not change the book. The valid path is different: the matching engine matches the order, then the residual rule is applied, then accounts are updated, then events are published (`OrderAccepted`, then any `TradeExecuted`).
 
 The incoming order matches eligible opposite-side orders until it cannot match further. A match may be a full fill, a partial fill, or a trade against more than one counterparty. The execution price is the resting order's price.
 
 A buy limit may trade with a resting sell at or below the buyer's limit. A sell limit may trade with a resting buy at or above the seller's limit. A market buy may trade with any resting sell. A market sell may trade with any resting bid. Among eligible resting orders, a better price takes precedence. At the same price, the earlier arrival ranks first. On the bid side a higher price is better. On the ask side a lower price is better.
 
-A market order walks the opposite book in that price-time order until its remaining quantity is gone or opposite liquidity is exhausted. Portions of one market order may execute at different resting prices. Each execution price is still the resting order's price. Market orders are never added to the book.
+A market order walks the opposite book in that price-time order until its remaining quantity is gone or opposite liquidity is exhausted. Portions of one market order may execute at different resting prices. Each execution price is still the resting order's price. Market orders are never added to the book. A market buy also stops when the next share would exceed available buying power at submit time; unfilled residual is cancelled.
 
 If the incoming taking order would trade with that participant's own resting order, self-trade prevention cancels the resting order. The incoming order then continues to match against other liquidity.
 
@@ -71,11 +71,15 @@ The remaining gaps are the [open questions](#open-questions).
 ### Clock and events
 
 - The simulation is discrete-event. The clock is simulated. It is not wall-clock polling.
-- The scheduler is a priority queue ordered by simulated timestamp, then a deterministic sequence number.
+- Simulated timestamps are integer milliseconds.
+- Session length is a configurable simulated duration. The default is 600,000 ms (10 minutes). Scenario files under `Market/configs/` set the run seed, starting price, and session length.
+- The scheduler is a priority queue ordered by simulated timestamp, then a deterministic sequence number. The controller owns one sequence counter for wakes and exchange events.
 - The clock advances to the next event.
 - Simulated timestamps stay separate from real processing timestamps.
 - The controller sends **wake** commands to participants. Participants decide whether to submit or cancel; they do not advance the clock.
-- When multiple participants are due at the same simulated timestamp, wake order is a **seeded random permute** of those participants. Orders and cancels from a wake are applied before the next wake at that timestamp.
+- When multiple participants are due at the same simulated timestamp, wake order is a **seeded random permute** of those participants. The permute uses `random.Random` seeded from the run seed, with a per-participant sub-stream derived from that seed. Orders and cancels from a wake are applied before the next wake at that timestamp.
+- An agent woken at time `t` may schedule a future wake only at a strictly later timestamp. Same-timestamp re-wake is not allowed.
+- A minimal in-memory event log is owned by the simulation controller (pulled forward from the market-data milestone). Gateway results append into that log.
 - The explicit exchange events are `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, and `TradeExecuted`. There is no separate resting event.
 - On the valid path, after matching, the residual rule, and account updates, publish `OrderAccepted` first, then each `TradeExecuted` in fill order.
 - `OrderAccepted` means the order passed validation and entered matching. Its payload includes remaining quantity after the residual rule so a consumer can see whether quantity rested on the book.
@@ -100,7 +104,9 @@ No invalid order changes the book.
 - A buy limit may trade with a resting sell at or below the buyer's limit.
 - A sell limit may trade with a resting buy at or above the seller's limit.
 - A market buy may trade with any resting sell. A market sell may trade with any resting bid.
+- A market buy is rejected when the ask book is empty. A market sell is rejected when the bid book is empty.
 - A market order walks opposite liquidity in price-time priority until filled or liquidity is exhausted. Portions may execute at different resting prices. Market orders never rest.
+- A market buy also stops when the next share would cost more than remaining available buying power measured at submit time. Unfilled residual is cancelled and does not rest. Status stays `PARTIALLY_FILLED` when some quantity executed, or `CANCELLED` when none did.
 - A better price takes precedence. A higher bid is better than a lower bid. A lower ask is better than a higher ask.
 - At the same price, earlier arrival ranks first.
 - Self-trade prevention cancels the existing resting order. The incoming taking order continues to match against other liquidity.
@@ -131,7 +137,9 @@ No invalid order changes the book.
   - Limit buy: reserve `price * remaining_quantity` against buying power.
   - Limit sell: reserve `remaining_quantity` shares.
   - Market buy: reserve `best_ask * quantity`. If the ask book is empty, reject the order.
+  - Market sell: if the bid book is empty, reject the order.
   - On fill or cancel, release or reduce the matching reserve.
+  - Market-buy walk may clear worse prices than best ask. Matching stops before spending would exceed available buying power at submit.
 - Available buying power for a new buy is buying power minus reserved buying power. Available shares for a new sell are position minus reserved shares.
 - Remaining quantity is never negative.
 - Fill quantity never exceeds either order's remaining quantity.

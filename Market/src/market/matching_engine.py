@@ -1,10 +1,11 @@
 """Price-time matching for limit and market orders.
 
-Accounts and event publication are later milestones. This module updates the
-resting book and returns the trades from one incoming order.
+This module updates the resting book and returns the trades from one incoming
+order. Account updates and event publication belong to the gateway.
 
 Market orders walk opposite liquidity in price-time order, may fill at several
-resting prices, and never rest. Unfilled market residual is cancelled.
+resting prices, and never rest. Unfilled market residual is cancelled. Market
+buys may also stop early when a buy-notional budget is supplied.
 """
 
 from __future__ import annotations
@@ -39,12 +40,18 @@ class MatchingEngine:
         incoming: Order,
         *,
         simulated_timestamp: int = 0,
+        max_buy_notional: int | None = None,
     ) -> MatchResult:
         self._validate_incoming(book, incoming)
+        if max_buy_notional is not None and max_buy_notional < 0:
+            raise MatchingError("max_buy_notional cannot be negative")
+        if max_buy_notional is not None and incoming.side is not Side.BUY:
+            raise MatchingError("max_buy_notional applies only to buys")
 
         trades: list[Trade] = []
         self_trade_cancels: list[OrderId] = []
         opposite = Side.SELL if incoming.side is Side.BUY else Side.BUY
+        spent = 0
 
         while incoming.remaining_quantity > 0:
             resting = book.best_resting(opposite)
@@ -57,9 +64,19 @@ class MatchingEngine:
 
             fill_qty = min(incoming.remaining_quantity, resting.remaining_quantity)
             execution_price = resting.price
+            if max_buy_notional is not None:
+                remaining_budget = max_buy_notional - spent
+                if remaining_budget < execution_price:
+                    break
+                affordable = remaining_budget // execution_price
+                if affordable <= 0:
+                    break
+                fill_qty = min(fill_qty, affordable)
+
             book.apply_fill(resting.order_id, fill_qty)
             incoming.remaining_quantity -= fill_qty
             incoming.executed_quantity += fill_qty
+            spent += execution_price * fill_qty
             trade_id = TradeId(
                 f"{incoming.original_quantity}x{fill_qty}|"
                 f"{simulated_timestamp}|{self._next_trade_id}"
