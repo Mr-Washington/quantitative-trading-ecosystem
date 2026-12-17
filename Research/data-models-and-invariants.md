@@ -65,18 +65,21 @@ The explicit exchange event types are `SubmitOrder`, `CancelOrder`, `OrderAccept
 
 - Best bid
 - Best ask
-- Depth
+- Depth: **full book** (every price level with resting quantity / order queue needed to rebuild)
 - Recent trades
 - Market timestamp
+
+Full snapshots are published on demand and every `snapshot_clock_cycles_release` scheduler clock cycles (default 10). Between full snapshots the feed publishes **incremental updates**. Rebuild requires snapshot plus increments.
 
 ### SimulationConfig
 
 - Random seed
 - Starting price
-- Session length in simulated milliseconds (default 600,000 = 10 minutes)
-- Participant settings (unset until Milestone 7)
+- Session length in simulated milliseconds (default 600,000 = 10 minutes); Milestone 7/8 stop condition
+- `snapshot_clock_cycles_release` (default 10)
+- Participant settings (buyer / seller / noise / `diagnostic_mode`; see `Market/configs/README.md`)
 
-The symbol is `JPM`. Tick size defaults to 1 and lives in `Config/`, not in scenario files. Scenario files under `Market/configs/` set seed, starting price, and session length. Project defaults are in `Config/`.
+The symbol is `JPM`. Tick size defaults to 1 and lives in `Config/`, not in scenario files. Scenario files under `Market/configs/` set seed, starting price, session length, snapshot cadence, and participant settings. Project defaults are in `Config/`.
 
 ## Order book structure
 

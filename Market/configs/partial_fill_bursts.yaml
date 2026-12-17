@@ -1,0 +1,28 @@
+# Milestone 8 diagnostic: bursts that produce repeated partial fills.
+
+random_seed: 503
+starting_price: 100
+session_length_ms: 600000
+snapshot_clock_cycles_release: 10
+
+participant_settings:
+  diagnostic_mode: partial_fill_bursts
+  buyer:
+    wake_interval_ms: 40
+    order_quantity: 50
+    limit_offset_ticks: 0
+    starting_cash: null
+  seller:
+    wake_interval_ms: 40
+    # Smaller resting size than aggressive takes → partial fills.
+    order_quantity: 8
+    limit_offset_ticks: 0
+    starting_position: 20000
+    starting_cash: null
+  noise:
+    wake_interval_ms: 20
+    order_quantity_min: 20
+    order_quantity_max: 60
+    side_buy_probability: 0.55
+    starting_cash: null
+    starting_position: 2000

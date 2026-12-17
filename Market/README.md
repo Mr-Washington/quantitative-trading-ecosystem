@@ -2,17 +2,21 @@
 
 Proposed layout for the Project 1 exchange. This is a starting tree, not a rigid rule.
 
-Milestones 2–5 are implemented: order book, matching engine, gateway validation, account ledger, and the simulation controller (`src/market/order_book.py`, `matching_engine.py`, `gateway.py`, `accounts.py`, `scheduler.py`, `runner.py`, `models.py`, `config.py`). The controller owns the discrete-event clock and a minimal event log. The same scenario, seed, and initial conditions reproduce the same event history and final state. Same-timestamp wakes are a seeded random permute; each wake's orders are applied before the next wake. Invalid orders are rejected before the book changes. Cash and positions reconcile to the trade ledger. Fees, position limits, and LULD remain deferred. Read [the exchange rulebook](../Research/exchange-rulebook.md) before extending behavior. Project defaults live in [Config](../Config/README.md) and are loaded by `market.config` (`starting_cash`, `buying_power_ratio`, `symbol`, `tick_size`). Scenario knobs (seed, starting price, session length in ms) live in `configs/`. Participant settings stay unset until Milestone 7.
+Milestones 2–5 are implemented: order book, matching engine, gateway validation, account ledger, and the simulation controller (`src/market/order_book.py`, `matching_engine.py`, `gateway.py`, `accounts.py`, `scheduler.py`, `runner.py`, `models.py`, `config.py`). The controller owns the discrete-event clock and a minimal event log. The same scenario, seed, and initial conditions reproduce the same event history and final state. Same-timestamp wakes are a seeded random permute; each wake's orders are applied before the next wake. Invalid orders are rejected before the book changes. Cash and positions reconcile to the trade ledger. Fees, position limits, and LULD remain deferred. Read [the exchange rulebook](../Research/exchange-rulebook.md) before extending behavior. Project defaults live in [Config](../Config/README.md) and are loaded by `market.config` (`starting_cash`, `buying_power_ratio`, `symbol`, `tick_size`). Scenario knobs live in `configs/` (seed, starting price, `session_length_ms`, `snapshot_clock_cycles_release`, `participant_settings`). See [configs/README.md](configs/README.md).
 
-Scripted traders and the market-data feed are not built yet (Milestones 6 and 7). A run can enqueue `SubmitOrder` / `CancelOrder` directly, or wake a participant that implements the controller's wake protocol.
+Milestones 6–8 are implemented: market-data feed (`market_data.py`), scripted participants (`participants.py`), and metrics/plots (`metrics.py`). Full-book snapshots publish on demand and every `snapshot_clock_cycles_release` clock cycles; increments publish between them and are required for rebuild. `register_scripted_participants()` wires one buyer, one seller, and one noise trader from scenario settings. Runs end on `session_length_ms`. Diagnostics: `experiments/run_scenario.py` prints a summary and writes three plots. Participants may use the live book for now; feed-only observation is a future-project change.
 
 ## Layout
 
 | Path | Responsibility |
 | --- | --- |
 | `pyproject.toml` | Package metadata only. Python >= 3.11. It does not claim a simulation runs. |
-| `configs/baseline.yaml` | Scenario seed, starting price, session length (ms). Participant settings later. |
-| `configs/low_liquidity.yaml` | Sparse-trading scenario knobs. Same shape as baseline. |
+| `configs/baseline.yaml` | Baseline scenario: seed, session, snapshot cadence, participants |
+| `configs/low_liquidity.yaml` | Sparse-trading scenario knobs |
+| `configs/heavy_submission.yaml` | Milestone 8 diagnostic: heavy submission |
+| `configs/occasional_cancels.yaml` | Milestone 8 diagnostic: occasional cancels |
+| `configs/partial_fill_bursts.yaml` | Milestone 8 diagnostic: partial-fill bursts |
+| `configs/README.md` | Scenario and `participant_settings` documentation |
 | `src/market/models.py` | Orders, trades, events |
 | `src/market/config.py` | Loads project defaults from `Config/` |
 | `src/market/order_book.py` | Bids, asks, price levels |

@@ -1,0 +1,27 @@
+# Milestone 8 diagnostic: heavy order submission against the exchange path.
+
+random_seed: 501
+starting_price: 100
+session_length_ms: 600000
+snapshot_clock_cycles_release: 10
+
+participant_settings:
+  diagnostic_mode: heavy_submission
+  buyer:
+    wake_interval_ms: 10
+    order_quantity: 25
+    limit_offset_ticks: 0
+    starting_cash: null
+  seller:
+    wake_interval_ms: 10
+    order_quantity: 25
+    limit_offset_ticks: 0
+    starting_position: 50000
+    starting_cash: null
+  noise:
+    wake_interval_ms: 5
+    order_quantity_min: 1
+    order_quantity_max: 40
+    side_buy_probability: 0.5
+    starting_cash: null
+    starting_position: 5000

@@ -144,11 +144,17 @@ Decided reserves:
 
 ### Event log and market data
 
-**Does:** record explicit events; later publish snapshots (and incremental updates only if needed) so a consumer can rebuild the book.
+**Does:** record explicit events; publish **full-book** snapshots and **incremental updates** so a consumer can rebuild the book from a snapshot plus updates.
 
 Explicit event types: `SubmitOrder`, `CancelOrder`, `OrderAccepted`, `OrderRejected`, `TradeExecuted`. No separate resting event.
 
 Valid-path publish order: `OrderAccepted`, then each `TradeExecuted` in fill order. `OrderAccepted` payload includes remaining quantity after the residual rule.
+
+**Snapshot cadence (decided):**
+- A **clock cycle** is one scheduler step that advances the run.
+- Emit a full-book snapshot every `snapshot_clock_cycles_release` clock cycles (default 10; scenario YAML → `ScenarioConfig`).
+- Full snapshots are also available **on demand**.
+- Between full snapshots, emit incremental updates. Increments are required for Milestone 6 completion.
 
 Replay of the same inputs must reproduce the same final state. Same configuration, seed, and initial conditions reproduce the same event history and final state.
 
@@ -186,7 +192,7 @@ Use these cuts when designing or implementing one piece at a time:
 | Milestone 3 — Matching | Drive the book via match, STP, and residual rule; emit trade outcomes in tests | Gateway validation and live accounts can stay stubs or test harnesses |
 | Milestone 4 — Gateway and accounts | Reject invalid orders before book changes; reconcile cash and holdings to trades | Scheduler and market data still optional |
 | Milestone 5 — Simulation controller | Deterministic event queue and replayable runs | Full participant set and rich market data can wait |
-| Milestone 6 — Market data | Snapshots (then increments if needed) rebuildable from the log | Scripted traders optional |
+| Milestone 6 — Market data | Full snapshots + required increments rebuildable from the log | Scripted traders optional |
 | Milestone 7–8 — Participants and diagnostics | Close the loop and explain runs | Depends on the path above being correct |
 
 Milestone 2 can implement book operations without matching. Milestone 3 drives the book via match and residual. Milestone 4 adds validation and the ledger. Milestone 5 wires simulated time.

@@ -1,13 +1,15 @@
 """Load project defaults from the repo Config/ YAML files.
 
 Rulebook values live in Config/. Scenario knobs (seed, starting price, session
-length) live in Market/configs and are loaded by ``load_scenario``.
+length, market-data snapshot cadence, participant settings) live in
+Market/configs and are loaded by ``load_scenario``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import yaml
 
@@ -40,14 +42,74 @@ class ExchangeSettings:
 # 10 minutes. Scenario files may override this.
 DEFAULT_SESSION_LENGTH_MS = 600_000
 
+# Full-book snapshots every N scheduler clock cycles; otherwise increments.
+# Also available on demand. Scenario files may override this.
+DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE = 10
+
+# Diagnostic modes for Milestone 8 stress / visualization environments.
+DIAGNOSTIC_MODES = frozenset(
+    {
+        "baseline",
+        "heavy_submission",
+        "occasional_cancels",
+        "partial_fill_bursts",
+    }
+)
+
+
+@dataclass(frozen=True)
+class BuyerSettings:
+    """Scripted buyer knobs. Tuned to exercise the exchange path, not alpha."""
+
+    wake_interval_ms: int
+    order_quantity: int
+    limit_offset_ticks: int
+    starting_cash: int | None
+
+
+@dataclass(frozen=True)
+class SellerSettings:
+    """Scripted seller knobs. Starting position funds sells (no short sales)."""
+
+    wake_interval_ms: int
+    order_quantity: int
+    limit_offset_ticks: int
+    starting_position: int
+    starting_cash: int | None
+
+
+@dataclass(frozen=True)
+class NoiseTraderSettings:
+    """One noise trader. Random side/size within bounds; stresses mixed flow."""
+
+    wake_interval_ms: int
+    order_quantity_min: int
+    order_quantity_max: int
+    side_buy_probability: float
+    starting_cash: int | None
+    starting_position: int
+
+
+@dataclass(frozen=True)
+class ParticipantSettings:
+    """Milestone 7 scripted roles. Replaced by agentic agents in a later project."""
+
+    buyer: BuyerSettings
+    seller: SellerSettings
+    noise: NoiseTraderSettings
+    # baseline | heavy_submission | occasional_cancels | partial_fill_bursts
+    diagnostic_mode: str
+
 
 @dataclass(frozen=True)
 class ScenarioConfig:
-    """Run knobs from Market/configs. Participant settings stay unset until Milestone 7."""
+    """Run knobs from Market/configs."""
 
     random_seed: int
     starting_price: int
     session_length_ms: int
+    snapshot_clock_cycles_release: int = DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE
+    participant_settings: ParticipantSettings | None = None
 
 
 def default_config_dir() -> Path:
@@ -61,8 +123,36 @@ def default_scenario_dir() -> Path:
     return Path(__file__).resolve().parents[2] / "configs"
 
 
+def default_participant_settings() -> ParticipantSettings:
+    """Sensible defaults that exercise matching, cancels, and partial fills."""
+    return ParticipantSettings(
+        buyer=BuyerSettings(
+            wake_interval_ms=100,
+            order_quantity=10,
+            limit_offset_ticks=0,
+            starting_cash=None,
+        ),
+        seller=SellerSettings(
+            wake_interval_ms=100,
+            order_quantity=10,
+            limit_offset_ticks=0,
+            starting_position=10_000,
+            starting_cash=None,
+        ),
+        noise=NoiseTraderSettings(
+            wake_interval_ms=50,
+            order_quantity_min=1,
+            order_quantity_max=20,
+            side_buy_probability=0.5,
+            starting_cash=None,
+            starting_position=1_000,
+        ),
+        diagnostic_mode="baseline",
+    )
+
+
 def load_scenario(path: Path) -> ScenarioConfig:
-    """Load seed, starting price, and session length. Other keys are ignored."""
+    """Load scenario knobs. Omitted keys use documented defaults."""
     raw = _load_yaml(Path(path))
     try:
         random_seed = _require_int(raw["random_seed"], "random_seed")
@@ -75,16 +165,173 @@ def load_scenario(path: Path) -> ScenarioConfig:
     else:
         session_length_ms = DEFAULT_SESSION_LENGTH_MS
 
+    if (
+        "snapshot_clock_cycles_release" in raw
+        and raw["snapshot_clock_cycles_release"] is not None
+    ):
+        snapshot_clock_cycles_release = _require_int(
+            raw["snapshot_clock_cycles_release"], "snapshot_clock_cycles_release"
+        )
+    else:
+        snapshot_clock_cycles_release = DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE
+
     if starting_price <= 0:
         raise ConfigError("starting_price must be positive")
     if session_length_ms <= 0:
         raise ConfigError("session_length_ms must be positive")
+    if snapshot_clock_cycles_release <= 0:
+        raise ConfigError("snapshot_clock_cycles_release must be positive")
+
+    participant_settings = _load_participant_settings(raw.get("participant_settings"))
 
     return ScenarioConfig(
         random_seed=random_seed,
         starting_price=starting_price,
         session_length_ms=session_length_ms,
+        snapshot_clock_cycles_release=snapshot_clock_cycles_release,
+        participant_settings=participant_settings,
     )
+
+
+def _load_participant_settings(raw: object | None) -> ParticipantSettings:
+    defaults = default_participant_settings()
+    if raw is None:
+        return defaults
+    if not isinstance(raw, dict):
+        raise ConfigError("participant_settings must be a mapping")
+
+    diagnostic_mode = raw.get("diagnostic_mode", defaults.diagnostic_mode)
+    if not isinstance(diagnostic_mode, str):
+        raise ConfigError("diagnostic_mode must be a string")
+    if diagnostic_mode not in DIAGNOSTIC_MODES:
+        allowed = ", ".join(sorted(DIAGNOSTIC_MODES))
+        raise ConfigError(f"diagnostic_mode must be one of: {allowed}")
+
+    return ParticipantSettings(
+        buyer=_load_buyer(raw.get("buyer"), defaults.buyer),
+        seller=_load_seller(raw.get("seller"), defaults.seller),
+        noise=_load_noise(raw.get("noise"), defaults.noise),
+        diagnostic_mode=diagnostic_mode,
+    )
+
+
+def _load_buyer(raw: object | None, defaults: BuyerSettings) -> BuyerSettings:
+    data = _role_mapping(raw, "buyer")
+    return BuyerSettings(
+        wake_interval_ms=_optional_positive_int(
+            data, "wake_interval_ms", defaults.wake_interval_ms, "buyer"
+        ),
+        order_quantity=_optional_positive_int(
+            data, "order_quantity", defaults.order_quantity, "buyer"
+        ),
+        limit_offset_ticks=_optional_non_negative_int(
+            data, "limit_offset_ticks", defaults.limit_offset_ticks, "buyer"
+        ),
+        starting_cash=_optional_nullable_non_negative_int(
+            data, "starting_cash", defaults.starting_cash, "buyer"
+        ),
+    )
+
+
+def _load_seller(raw: object | None, defaults: SellerSettings) -> SellerSettings:
+    data = _role_mapping(raw, "seller")
+    return SellerSettings(
+        wake_interval_ms=_optional_positive_int(
+            data, "wake_interval_ms", defaults.wake_interval_ms, "seller"
+        ),
+        order_quantity=_optional_positive_int(
+            data, "order_quantity", defaults.order_quantity, "seller"
+        ),
+        limit_offset_ticks=_optional_non_negative_int(
+            data, "limit_offset_ticks", defaults.limit_offset_ticks, "seller"
+        ),
+        starting_position=_optional_positive_int(
+            data, "starting_position", defaults.starting_position, "seller"
+        ),
+        starting_cash=_optional_nullable_non_negative_int(
+            data, "starting_cash", defaults.starting_cash, "seller"
+        ),
+    )
+
+
+def _load_noise(raw: object | None, defaults: NoiseTraderSettings) -> NoiseTraderSettings:
+    data = _role_mapping(raw, "noise")
+    qty_min = _optional_positive_int(
+        data, "order_quantity_min", defaults.order_quantity_min, "noise"
+    )
+    qty_max = _optional_positive_int(
+        data, "order_quantity_max", defaults.order_quantity_max, "noise"
+    )
+    if qty_min > qty_max:
+        raise ConfigError("noise.order_quantity_min cannot exceed order_quantity_max")
+
+    if "side_buy_probability" in data and data["side_buy_probability"] is not None:
+        prob = data["side_buy_probability"]
+        if type(prob) not in (int, float) or isinstance(prob, bool):
+            raise ConfigError("noise.side_buy_probability must be a number")
+        side_buy_probability = float(prob)
+    else:
+        side_buy_probability = defaults.side_buy_probability
+    if not 0.0 <= side_buy_probability <= 1.0:
+        raise ConfigError("noise.side_buy_probability must be in [0, 1]")
+
+    return NoiseTraderSettings(
+        wake_interval_ms=_optional_positive_int(
+            data, "wake_interval_ms", defaults.wake_interval_ms, "noise"
+        ),
+        order_quantity_min=qty_min,
+        order_quantity_max=qty_max,
+        side_buy_probability=side_buy_probability,
+        starting_cash=_optional_nullable_non_negative_int(
+            data, "starting_cash", defaults.starting_cash, "noise"
+        ),
+        starting_position=_optional_non_negative_int(
+            data, "starting_position", defaults.starting_position, "noise"
+        ),
+    )
+
+
+def _role_mapping(raw: object | None, role: str) -> dict[str, Any]:
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"participant_settings.{role} must be a mapping")
+    return raw
+
+
+def _optional_positive_int(
+    data: dict[str, Any], key: str, default: int, role: str
+) -> int:
+    if key not in data or data[key] is None:
+        return default
+    value = _require_int(data[key], f"{role}.{key}")
+    if value <= 0:
+        raise ConfigError(f"{role}.{key} must be positive")
+    return value
+
+
+def _optional_non_negative_int(
+    data: dict[str, Any], key: str, default: int, role: str
+) -> int:
+    if key not in data or data[key] is None:
+        return default
+    value = _require_int(data[key], f"{role}.{key}")
+    if value < 0:
+        raise ConfigError(f"{role}.{key} cannot be negative")
+    return value
+
+
+def _optional_nullable_non_negative_int(
+    data: dict[str, Any], key: str, default: int | None, role: str
+) -> int | None:
+    if key not in data:
+        return default
+    if data[key] is None:
+        return None
+    value = _require_int(data[key], f"{role}.{key}")
+    if value < 0:
+        raise ConfigError(f"{role}.{key} cannot be negative")
+    return value
 
 
 def _require_int(value: object, name: str) -> int:

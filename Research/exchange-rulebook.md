@@ -147,12 +147,14 @@ No invalid order changes the book.
 
 ### Participants and data, at the level already fixed
 
-- Participants are basic scripted traders at first. Building them is not part of this setup step. A completed Project 1 includes a buyer, a seller, and a noise trader.
+- Participants are basic scripted traders at first. Building them is not part of this setup step. A completed Project 1 includes one buyer, one seller, and one noise trader with settings under `Market/configs/`. They exist to exercise the exchange; agentic agents replace them later.
 - Order state has one authoritative source of truth.
-- Market data starts with complete snapshots. Incremental updates are added only if needed.
+- Market data publishes full-book snapshots (on demand and every `snapshot_clock_cycles_release` clock cycles, default 10) and incremental updates between them. Increments are required.
 - A later consumer must be able to rebuild the book from a snapshot plus updates.
+- For now participants may read the live book; feed-only observation is a future-project change.
 - Replay of the same inputs reproduces the same final state.
 - The same configuration, seed, and initial conditions reproduce the same event history and final state.
+- Milestone 7/8 runs end when simulated time reaches `session_length_ms`.
 
 ## Not permitted in v1
 

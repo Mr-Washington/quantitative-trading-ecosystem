@@ -1,9 +1,27 @@
-# Sparse-trading scenario knobs for Milestone 5+.
-# Symbol and tick size live in Config/, not here.
-# participant_settings stay unset until Milestone 7.
+# Sparse-trading scenario knobs. Same shape as baseline; wider wake spacing.
 
 random_seed: 456
 starting_price: 100
-# Simulated duration in milliseconds. Default 10 minutes; configurable per scenario.
 session_length_ms: 600000
-# participant_settings:
+snapshot_clock_cycles_release: 10
+
+participant_settings:
+  diagnostic_mode: baseline
+  buyer:
+    wake_interval_ms: 500
+    order_quantity: 5
+    limit_offset_ticks: 1
+    starting_cash: null
+  seller:
+    wake_interval_ms: 500
+    order_quantity: 5
+    limit_offset_ticks: 1
+    starting_position: 2000
+    starting_cash: null
+  noise:
+    wake_interval_ms: 250
+    order_quantity_min: 1
+    order_quantity_max: 5
+    side_buy_probability: 0.5
+    starting_cash: null
+    starting_position: 200

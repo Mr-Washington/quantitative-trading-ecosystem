@@ -30,11 +30,11 @@ Buying power ratio is configurable (`1` cash-style, `2` margin-style). Equity is
 
 ## Market data
 
-Best bid and offer, trades, quotes, depth snapshots, incremental updates, event sourcing, and replay. Separate internal state from what a participant observes.
+Best bid and offer, trades, quotes, full-book depth snapshots, incremental updates, event sourcing, and replay. The feed is the persistence/rebuild surface. For Project 1, participants may still observe the **live book**; moving them onto the feed is a future-project change.
 
 Record accepted orders, rejected orders, cancellations, executions, book changes, and simulation events. Records use stable IDs and simulated timestamps. Simulated timestamps stay separate from real processing timestamps.
 
-The feed starts with complete snapshots. Incremental updates are added only if needed. A consumer must be able to rebuild the book from a snapshot plus updates.
+Full snapshots are on demand and every `snapshot_clock_cycles_release` scheduler clock cycles (default 10). Incremental updates are required between those snapshots. A consumer must be able to rebuild the book from a snapshot plus updates.
 
 ## Reliability
 

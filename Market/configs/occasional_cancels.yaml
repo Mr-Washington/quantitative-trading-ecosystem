@@ -1,0 +1,27 @@
+# Milestone 8 diagnostic: cancels sent occasionally among resting orders.
+
+random_seed: 502
+starting_price: 100
+session_length_ms: 600000
+snapshot_clock_cycles_release: 10
+
+participant_settings:
+  diagnostic_mode: occasional_cancels
+  buyer:
+    wake_interval_ms: 80
+    order_quantity: 15
+    limit_offset_ticks: 2
+    starting_cash: null
+  seller:
+    wake_interval_ms: 80
+    order_quantity: 15
+    limit_offset_ticks: 2
+    starting_position: 15000
+    starting_cash: null
+  noise:
+    wake_interval_ms: 40
+    order_quantity_min: 1
+    order_quantity_max: 20
+    side_buy_probability: 0.5
+    starting_cash: null
+    starting_position: 1500

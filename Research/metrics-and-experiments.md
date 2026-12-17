@@ -1,6 +1,6 @@
 # Metrics and experiments
 
-Future scope. Nothing here is collected yet, and no scenario is runnable.
+Future collection until Milestone 8. Scenario files and participant knobs are reserved under `Market/configs/`.
 
 ## Market quality
 
@@ -27,16 +27,23 @@ Real processing latency is recorded separately from simulated time. That separat
 - Partial fills
 - Order-to-trade ratio
 
-## Scenarios to compare later
+## Milestone 8 visualization (decided)
 
-- Baseline liquidity
-- A sudden fundamental-value shock
-- A cancellation burst
-- Sparse trading
+Ship **two or three plots** from a simulated run, each highlighting different statistics (for example market quality vs order outcomes vs run activity). Pair plots with short textual summaries. A named scenario must be runnable, inspectable, replayable, and explainable.
 
-`Market/configs/baseline.yaml` and `Market/configs/low_liquidity.yaml` reserve names for the baseline and sparse-trading comparisons. They do not store parameter values.
+## Scenarios and diagnostic environments
 
-Stress coverage, when diagnostics exist, adds heavy submission, cancellation bursts, repeated partial fills, price shocks, and low liquidity. Profile before optimizing.
+| Scenario file | Role |
+| --- | --- |
+| `baseline.yaml` | Default liquidity |
+| `low_liquidity.yaml` | Sparse trading |
+| `heavy_submission.yaml` | Heavy order submission |
+| `occasional_cancels.yaml` | Cancels sent occasionally |
+| `partial_fill_bursts.yaml` | Bursts that produce repeated partial fills |
+
+Also cover price shocks when diagnostics exist. Profile before optimizing.
+
+Scripted participants are configured to drive these environments (`participant_settings.diagnostic_mode`). They are infrastructure stress tools, not strategy research. Agentic agents replace them later.
 
 ## Strategy evaluation across seeds
 
@@ -56,4 +63,4 @@ Same-timestamp agent wake order is a seeded random permute (milestone 5); multi-
 - Event log
 - Summary metrics (per run; aggregate distribution across the seed sweep)
 
-A named scenario must be runnable, inspectable, replayable, and explainable once that milestone is reached. Changing a parameter must change behavior in an explainable way.
+Changing a parameter must change behavior in an explainable way.

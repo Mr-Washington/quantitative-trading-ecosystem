@@ -2,8 +2,15 @@
 
 from __future__ import annotations
 
+import pytest
+
 from market.accounts import AccountLedger
-from market.config import load_exchange_settings
+from market.config import (
+    ConfigError,
+    default_scenario_dir,
+    load_exchange_settings,
+    load_scenario,
+)
 from market.gateway import Gateway
 from market.matching_engine import MatchingEngine
 from market.order_book import OrderBook
@@ -37,3 +44,26 @@ def test_gateway_from_config_uses_instrument_yaml() -> None:
 
     assert gateway.symbol == settings.instrument.symbol
     assert gateway.tick_size == settings.instrument.tick_size
+
+
+def test_diagnostic_scenarios_load_snapshot_and_participant_settings() -> None:
+    for name, mode in (
+        ("heavy_submission.yaml", "heavy_submission"),
+        ("occasional_cancels.yaml", "occasional_cancels"),
+        ("partial_fill_bursts.yaml", "partial_fill_bursts"),
+    ):
+        scenario = load_scenario(default_scenario_dir() / name)
+        assert scenario.snapshot_clock_cycles_release == 10
+        assert scenario.participant_settings is not None
+        assert scenario.participant_settings.diagnostic_mode == mode
+
+
+def test_participant_settings_reject_unknown_diagnostic_mode(tmp_path) -> None:
+    path = tmp_path / "bad_mode.yaml"
+    path.write_text(
+        "random_seed: 1\nstarting_price: 10\nparticipant_settings:\n"
+        "  diagnostic_mode: not_a_mode\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="diagnostic_mode"):
+        load_scenario(path)

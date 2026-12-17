@@ -18,11 +18,14 @@ from market.accounts import AccountLedger
 from market.config import (
     ExchangeSettings,
     ScenarioConfig,
+    default_participant_settings,
     load_exchange_settings,
     load_scenario,
 )
 from market.gateway import CancelResult, Gateway, OrderRequest, SubmitResult
+from market.market_data import MarketDataFeed, MarketDataMessage
 from market.matching_engine import MatchingEngine
+from market.metrics import RunMetrics, compute_metrics
 from market.models import EventType, OrderId, OrderType, ParticipantId, Side
 from market.order_book import OrderBook
 from market.scheduler import (
@@ -63,8 +66,28 @@ class WakeContext:
     def best_ask(self) -> int | None:
         return self._runner.book.best_ask()
 
+    @property
+    def fundamental_value(self) -> int:
+        return self._runner.fundamental_value
+
+    @property
+    def session_length_ms(self) -> int:
+        return self._runner.scenario.session_length_ms
+
     def depth_at(self, side: Side, price: int) -> int:
         return self._runner.book.depth_at(side, price)
+
+    def open_order_ids(self) -> list[OrderId]:
+        account = self._runner.ledger.get(self.participant_id)
+        if account is None:
+            return []
+        return list(account.open_orders.keys())
+
+    def available_shares(self) -> int:
+        account = self._runner.ledger.get(self.participant_id)
+        if account is None:
+            return 0
+        return account.position - account.reserved_shares
 
     def submit(
         self,
@@ -119,6 +142,8 @@ class RunResult:
     simulated_time: int
     history: tuple[HistoryWake | HistoryEvent, ...]
     final_state: FinalState
+    market_data: tuple[MarketDataMessage, ...]
+    metrics: RunMetrics
 
 
 class SimulationRunner:
@@ -137,6 +162,11 @@ class SimulationRunner:
             raise RunnerError("starting price must be a positive integer")
         if type(scenario.session_length_ms) is not int or scenario.session_length_ms <= 0:
             raise RunnerError("session length must be a positive integer")
+        if (
+            type(scenario.snapshot_clock_cycles_release) is not int
+            or scenario.snapshot_clock_cycles_release <= 0
+        ):
+            raise RunnerError("snapshot_clock_cycles_release must be a positive integer")
 
         self.scenario = scenario
         self.settings = (
@@ -160,7 +190,13 @@ class SimulationRunner:
             symbol=self.settings.instrument.symbol,
             event_log=self.event_log,
         )
+        self.market_data = MarketDataFeed(
+            self.book,
+            snapshot_clock_cycles_release=scenario.snapshot_clock_cycles_release,
+        )
         self.clock = 0
+        self.fundamental_value = scenario.starting_price
+        self._fund_rng = random.Random(f"{scenario.random_seed}|fundamental")
         self._participants: dict[ParticipantId, Participant] = {}
         self._phase = "ready"
 
@@ -185,6 +221,31 @@ class SimulationRunner:
         self.ledger.ensure_account(participant_id, cash=cash, position=position)
         self.scheduler.register(participant_id)
         self._participants[participant_id] = participant
+
+    def register_scripted_participants(self) -> None:
+        """Register buyer, seller, and noise from scenario participant_settings."""
+        from market.participants import build_scripted_participants
+
+        settings = self.scenario.participant_settings or default_participant_settings()
+        buyer, seller, noise = build_scripted_participants(settings)
+        self.register(
+            buyer,
+            cash=settings.buyer.starting_cash,
+            position=0,
+        )
+        self.register(
+            seller,
+            cash=settings.seller.starting_cash,
+            position=settings.seller.starting_position,
+        )
+        self.register(
+            noise,
+            cash=settings.noise.starting_cash,
+            position=settings.noise.starting_position,
+        )
+        self.schedule_wake(buyer.participant_id, 0)
+        self.schedule_wake(seller.participant_id, 0)
+        self.schedule_wake(noise.participant_id, 0)
 
     def ensure_account(
         self,
@@ -232,7 +293,9 @@ class SimulationRunner:
                 "price": request.price,
             },
         )
-        return self.gateway.submit(request)
+        result = self.gateway.submit(request)
+        self.market_data.observe_submit(result)
+        return result
 
     def _deliver_cancel(
         self,
@@ -240,16 +303,20 @@ class SimulationRunner:
         order_id: OrderId,
         simulated_timestamp: int,
     ) -> CancelResult:
-        return self.gateway.cancel(
+        result = self.gateway.cancel(
             participant_id, order_id, simulated_timestamp=simulated_timestamp
         )
+        self.market_data.observe_cancel(result)
+        return result
 
     def run(self) -> RunResult:
         if self._phase != "ready":
             raise RunnerError("simulation can only be run once")
         self._phase = "running"
+        self.market_data.request_snapshot(0)
         session = self.scenario.session_length_ms
         previous = -1
+        clock_cycle = 0
         while True:
             nxt = self.scheduler.next_timestamp()
             if nxt is None or nxt >= session:
@@ -258,16 +325,31 @@ class SimulationRunner:
                 raise RunnerError("simulated clock did not advance")
             previous = nxt
             self.clock = nxt
+            self._maybe_drift_fundamental()
             for command in self.scheduler.pop_scripted(nxt):
                 self._apply_command(command)
             for participant_id in self.scheduler.take_wake_cohort(nxt):
                 self._wake(participant_id, nxt)
+            clock_cycle += 1
+            self.market_data.on_clock_cycle(clock_cycle, self.clock)
         self.clock = session
         self._phase = "done"
+        final = self.final_state()
+        history = self.event_log.history()
+        market_data = self.market_data.messages
+        metrics = compute_metrics(
+            history,
+            market_data,
+            best_bid=final.best_bid,
+            best_ask=final.best_ask,
+            accounts_reconcile=self.ledger.positions_and_cash_reconcile(),
+        )
         return RunResult(
             simulated_time=self.clock,
-            history=self.event_log.history(),
-            final_state=self.final_state(),
+            history=history,
+            final_state=final,
+            market_data=market_data,
+            metrics=metrics,
         )
 
     def final_state(self) -> FinalState:
@@ -308,6 +390,15 @@ class SimulationRunner:
             accounts=tuple(accounts),
             last_trade_price=self.ledger.last_trade_price,
         )
+
+    def _maybe_drift_fundamental(self) -> None:
+        # Mild optional drift so scripted prices can move with a simulated fair value.
+        if self._fund_rng.random() >= 0.05:
+            return
+        step = self._fund_rng.choice((-1, 1))
+        nxt = self.fundamental_value + step
+        if nxt > 0:
+            self.fundamental_value = nxt
 
     def _apply_command(self, command: ScriptedSubmit | ScriptedCancel) -> None:
         if isinstance(command, ScriptedSubmit):

@@ -13,7 +13,7 @@ Continue and finish [milestones.md](milestones.md) 1–8 first: rulebook, order 
 Bridge between “exchange works locally” and “ready to think about cloud.”
 
 1. **Invariant and replay gate.** Named scenarios replay to identical final state. Accounting, book, and matching invariants hold under stress from milestone 8.
-2. **Richer simulation controller.** Many participants with different strategies in one local run (interfaces and configs first; strategies may still be scripted). Controller sends **wake** commands on the simulated clock; agents submit/cancel through the gateway and do not own the clock. Same-timestamp wakes use the seeded random permute and submit-before-next-wake rules from milestone 5.
+2. **Richer simulation controller.** Many participants with different strategies in one local run (interfaces and configs first). Project 1 scripted buyer/seller/noise are replaced by agentic agents here. Move participant observation from the live book onto the market-data feed. Controller sends **wake** commands on the simulated clock; agents submit/cancel through the gateway and do not own the clock. Same-timestamp wakes use the seeded random permute and submit-before-next-wake rules from milestone 5.
 3. **Clear process boundaries.** Document which components could become separate processes later (gateway, matcher, ledger persist, market-data publisher, agents) without changing rules. Still local; no AWS required.
 4. **Latency measurement hooks.** Record wall-clock processing latency separately from simulated time (study topic only; no latency model in the rulebook yet).
 

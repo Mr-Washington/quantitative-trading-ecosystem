@@ -5,11 +5,11 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "market"
 version = "0.1.0"
-description = "Project 1 simulated exchange. Order book, matching, gateway, accounts, and simulation controller."
+description = "Project 1 simulated exchange through diagnostics (milestones 2–8)."
 requires-python = ">=3.11"
 readme = "README.md"
 authors = [{ name = "Michael Washington" }]
-dependencies = ["PyYAML>=6"]
+dependencies = ["PyYAML>=6", "matplotlib>=3.8"]
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]

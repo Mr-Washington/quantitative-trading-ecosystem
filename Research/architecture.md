@@ -8,7 +8,7 @@ How an order moves through these components is in [exchange-operations.md](excha
 
 ## System context
 
-Local simulation only. There is no live order routing. Participants submit through the scheduler; market data flows back to participants from the event log.
+Local simulation only. There is no live order routing. Participants submit through the scheduler. The event log feeds market data (full snapshots + increments) for rebuild and diagnostics. For Project 1, woken participants may still read the live book; routing their observation through the market-data feed is deferred to a future project.
 
 ```mermaid
 flowchart LR
@@ -43,7 +43,7 @@ The controller sends **wake** commands; participants decide orders and submit th
 
 ## Component ownership
 
-Each box in the diagram maps to a future module under [Market](../Market/README.md) and to the milestone that first implements it. Modules are stubs until that milestone.
+Each box in the diagram maps to a module under [Market](../Market/README.md) and to the milestone that first implements it.
 
 | Component | Module | First milestone |
 | --- | --- | --- |
@@ -63,7 +63,7 @@ Authority rules that follow from this map:
 - Resting order state lives in the order book. Matching updates that book; it does not invent a second store of residual quantity.
 - Gateway validation happens before the book changes. An invalid order never mutates the book.
 - Accounts update on the valid path after matching and the residual rule. See the [rulebook lifecycle](exchange-rulebook.md#lifecycle).
-- The event log is the persistence surface for replay. Market data starts as complete snapshots.
+- The event log is the persistence surface for replay. Market data publishes full-book snapshots (on demand and every `snapshot_clock_cycles_release` cycles) plus required incremental updates.
 
 ## Technology boundaries that are already chosen
 

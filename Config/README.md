@@ -2,7 +2,7 @@
 
 Project-level settings for the simulated exchange. `Market` loads them through `market.config.load_exchange_settings` (and `AccountLedger.from_config` / `Gateway.from_config`). Do not hardcode the same defaults in engine modules.
 
-This directory is separate from [Market/configs](../Market/configs). Those scenario files hold run seed, starting price, and session length in milliseconds. They do not restate these project defaults.
+This directory is separate from [Market/configs](../Market/configs). Those scenario files hold run seed, starting price, session length, `snapshot_clock_cycles_release`, and `participant_settings`. They do not restate these project defaults. See [Market/configs/README.md](../Market/configs/README.md).
 
 The values here record rules from the [exchange rulebook](../Research/exchange-rulebook.md). Comments name the rule.
 

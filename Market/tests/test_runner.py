@@ -9,8 +9,10 @@ import pytest
 
 from market.config import (
     DEFAULT_SESSION_LENGTH_MS,
+    DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE,
     ConfigError,
     ScenarioConfig,
+    default_participant_settings,
     default_scenario_dir,
     load_scenario,
 )
@@ -109,12 +111,19 @@ def test_scenario_files_load_seed_price_and_session() -> None:
     baseline = load_scenario(default_scenario_dir() / "baseline.yaml")
     low = load_scenario(default_scenario_dir() / "low_liquidity.yaml")
 
-    assert baseline == ScenarioConfig(
-        random_seed=123, starting_price=100, session_length_ms=600_000
-    )
+    assert baseline.random_seed == 123
+    assert baseline.starting_price == 100
+    assert baseline.session_length_ms == 600_000
+    assert baseline.snapshot_clock_cycles_release == DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE
+    assert baseline.participant_settings is not None
+    assert baseline.participant_settings.diagnostic_mode == "baseline"
+    assert baseline.participant_settings.noise.order_quantity_max == 20
     assert low.random_seed == 456
     assert low.starting_price == 100
     assert low.session_length_ms == 600_000
+    assert low.snapshot_clock_cycles_release == 10
+    assert low.participant_settings is not None
+    assert low.participant_settings.buyer.wake_interval_ms == 500
 
 
 def test_omitted_session_length_defaults_to_ten_minutes(tmp_path) -> None:
@@ -125,6 +134,8 @@ def test_omitted_session_length_defaults_to_ten_minutes(tmp_path) -> None:
 
     assert loaded.session_length_ms == DEFAULT_SESSION_LENGTH_MS
     assert DEFAULT_SESSION_LENGTH_MS == 600_000
+    assert loaded.snapshot_clock_cycles_release == DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE
+    assert loaded.participant_settings == default_participant_settings()
 
 
 def test_scenario_rejects_bad_values(tmp_path) -> None:
@@ -141,6 +152,13 @@ def test_scenario_rejects_bad_values(tmp_path) -> None:
         encoding="utf-8",
     )
     with pytest.raises(ConfigError, match="session_length_ms"):
+        load_scenario(path)
+
+    path.write_text(
+        "random_seed: 1\nstarting_price: 10\nsnapshot_clock_cycles_release: 0\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="snapshot_clock_cycles_release"):
         load_scenario(path)
 
     path.write_text("starting_price: 10\nsession_length_ms: 10\n", encoding="utf-8")
