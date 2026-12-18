@@ -9,7 +9,6 @@ Simulated JPM continuous book through milestones 1–8. Scripted participants st
 | Benchmark session | 3,000 ms (YAML default is 600,000 ms / 10 minutes) |
 | Reconcile | All five named scenarios reconciled; **0** rejected orders across those runs |
 
-This document is the Research export of the Project 1 canvas report (trading snippet, scenarios, and benchmark metrics). The companion PDF (`project-1-milestone-report.pdf`) uses a canvas-style layout (stat cards, pills, section cards, styled tables). Regenerate it with:
 
 ```bash
 Market/.venv/bin/python Research/_render_milestone_report_pdf.py
