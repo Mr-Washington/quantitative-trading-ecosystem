@@ -87,6 +87,22 @@ class ReduceResult:
     book_changes: tuple[tuple[str, str, int], ...] = ()
 
 
+@dataclass(frozen=True)
+class ModifyResult:
+    """Quantity change at the gateway.
+
+    A decrease keeps the same order and FIFO position. An increase cancels
+    that order and submits a replacement, which receives a new arrival sequence.
+    """
+
+    accepted: bool
+    order: Order | None
+    cancelled_order_id: OrderId | None
+    reason: str | None
+    events: list[MarketEvent]
+    book_changes: tuple[tuple[str, str, int], ...] = ()
+
+
 class Gateway:
     """Validate, assign IDs, match, update accounts, and emit events.
 
@@ -287,6 +303,86 @@ class Gateway:
             ),
         )
 
+    def modify_quantity(
+        self,
+        participant_id: ParticipantId,
+        order_id: OrderId,
+        new_remaining: int,
+        *,
+        simulated_timestamp: int = 0,
+    ) -> ModifyResult:
+        """Change remaining quantity.
+
+        A strictly smaller remaining quantity keeps FIFO. A strictly larger
+        remaining quantity cancels the existing order and submits a new one
+        with a new arrival sequence, so the replacement loses time priority.
+        """
+        self.advance_time(simulated_timestamp)
+        resting = self.book.get(order_id)
+        if resting is None or resting.participant_id != participant_id:
+            reason = "order is unknown or already dead"
+            events = [
+                self._emit_cancel_rejected(
+                    participant_id, order_id, reason, simulated_timestamp
+                )
+            ]
+            return ModifyResult(
+                accepted=False,
+                order=None,
+                cancelled_order_id=None,
+                reason=reason,
+                events=events,
+            )
+        if new_remaining < 0:
+            reason = "remaining quantity cannot be negative"
+            events = [
+                self._emit_cancel_rejected(
+                    participant_id, order_id, reason, simulated_timestamp
+                )
+            ]
+            return ModifyResult(
+                accepted=False,
+                order=resting,
+                cancelled_order_id=None,
+                reason=reason,
+                events=events,
+            )
+        if new_remaining == resting.remaining_quantity:
+            reason = "quantity modification requires a different remaining quantity"
+            events = [
+                self._emit_cancel_rejected(
+                    participant_id, order_id, reason, simulated_timestamp
+                )
+            ]
+            return ModifyResult(
+                accepted=False,
+                order=resting,
+                cancelled_order_id=None,
+                reason=reason,
+                events=events,
+            )
+        if new_remaining < resting.remaining_quantity:
+            reduced = self.reduce_quantity(
+                participant_id,
+                order_id,
+                new_remaining,
+                simulated_timestamp=simulated_timestamp,
+            )
+            return ModifyResult(
+                accepted=reduced.accepted,
+                order=reduced.order,
+                cancelled_order_id=None,
+                reason=reduced.reason,
+                events=reduced.events,
+                book_changes=reduced.book_changes,
+            )
+        return self._increase_quantity_cancel_and_new(
+            participant_id,
+            resting,
+            new_remaining,
+            simulated_timestamp=simulated_timestamp,
+        )
+
     def reduce_quantity(
         self,
         participant_id: ParticipantId,
@@ -295,7 +391,7 @@ class Gateway:
         *,
         simulated_timestamp: int = 0,
     ) -> ReduceResult:
-        """Decrease remaining quantity. Keeps FIFO. Other changes stay cancel-and-new."""
+        """Decrease remaining quantity. Keeps FIFO. An increase is cancel-and-new via modify_quantity."""
         self.advance_time(simulated_timestamp)
         resting = self.book.get(order_id)
         if resting is None or resting.participant_id != participant_id:
@@ -307,6 +403,20 @@ class Gateway:
             ]
             return ReduceResult(
                 accepted=False, order=None, reason=reason, events=events
+            )
+        if new_remaining > resting.remaining_quantity:
+            modified = self.modify_quantity(
+                participant_id,
+                order_id,
+                new_remaining,
+                simulated_timestamp=simulated_timestamp,
+            )
+            return ReduceResult(
+                accepted=modified.accepted,
+                order=modified.order,
+                reason=modified.reason,
+                events=modified.events,
+                book_changes=modified.book_changes,
             )
         if new_remaining < 0 or new_remaining >= resting.remaining_quantity:
             reason = "quantity decrease requires a strictly smaller remaining quantity"
@@ -337,6 +447,55 @@ class Gateway:
             book_changes=tuple(
                 ("reprice", oid, price) for oid, price in book_changes
             ),
+        )
+
+    def _increase_quantity_cancel_and_new(
+        self,
+        participant_id: ParticipantId,
+        resting: Order,
+        new_remaining: int,
+        *,
+        simulated_timestamp: int,
+    ) -> ModifyResult:
+        """Cancel the resting order and submit a replacement at the new quantity."""
+        order_id = resting.order_id
+        side = resting.side
+        order_type = resting.order_type
+        price = (
+            resting.limit_price if resting.limit_price is not None else resting.price
+        )
+        cancelled = self.cancel(
+            participant_id, order_id, simulated_timestamp=simulated_timestamp
+        )
+        if not cancelled.accepted:
+            return ModifyResult(
+                accepted=False,
+                order=cancelled.order,
+                cancelled_order_id=None,
+                reason=cancelled.reason,
+                events=cancelled.events,
+                book_changes=cancelled.book_changes,
+            )
+
+        submitted = self.submit(
+            OrderRequest(
+                participant_id=participant_id,
+                side=side,
+                order_type=order_type,
+                quantity=new_remaining,
+                simulated_timestamp=simulated_timestamp,
+                price=price,
+            )
+        )
+        events = [*cancelled.events, *submitted.events]
+        book_changes = (*cancelled.book_changes, *submitted.book_changes)
+        return ModifyResult(
+            accepted=submitted.accepted,
+            order=submitted.order,
+            cancelled_order_id=order_id,
+            reason=submitted.reason,
+            events=events,
+            book_changes=book_changes,
         )
 
     def _validate_submit(self, request: OrderRequest) -> str | None:
