@@ -110,7 +110,7 @@ def test_buyer_and_seller_position_changes_offset() -> None:
             side=Side.SELL,
             order_type=OrderType.LIMIT,
             quantity=7,
-            price=50,
+            price=100,
             simulated_timestamp=1,
         )
     )
@@ -120,7 +120,7 @@ def test_buyer_and_seller_position_changes_offset() -> None:
             side=Side.BUY,
             order_type=OrderType.LIMIT,
             quantity=7,
-            price=50,
+            price=100,
             simulated_timestamp=2,
         )
     )

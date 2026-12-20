@@ -24,6 +24,12 @@ def test_load_exchange_settings_matches_config_yaml() -> None:
     assert settings.accounts.short_sales is False
     assert settings.instrument.symbol == "JPM"
     assert settings.instrument.tick_size == 1
+    assert settings.instrument.luld.enabled is True
+    assert settings.instrument.luld.first_reference_price == 100
+    assert settings.instrument.luld.limit_state_seconds == 15
+    assert settings.instrument.luld.pause_seconds == 300
+    assert settings.instrument.luld.reference_window_minutes == 5
+    assert settings.instrument.luld.band_percent == 5
 
 
 def test_ledger_from_config_uses_accounts_yaml() -> None:

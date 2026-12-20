@@ -34,7 +34,7 @@ On the valid path, after matching, the residual rule, and account updates, the e
 
 The instrument is the stock `JPM`. Prices are integer ticks. Tick size defaults to 1 and is configurable. Price bands use the simulation [limit-up limit-down](#limit-up-limit-down) rules. Bands apply for the whole session. An incoming limit order priced through a band is repriced to the band and keeps its time priority. The [LULD flow](#luld-flow) diagram shows reference price, band floor, order handling, limit state, and resume.
 
-The remaining gaps are the [open questions](#open-questions).
+A reader uses these rules, including the [limit-up limit-down](#limit-up-limit-down) rules, to predict the exchange path.
 
 ## Rules already decided
 
@@ -163,6 +163,8 @@ Configurable defaults:
 - Band percent: 5%.
 - Limit state: 15 seconds.
 - Reference window: 5 minutes.
+- Pause length: 5 minutes.
+- First reference price: 100.
 
 The reference price is the 5-minute rolling average of trades.
 
@@ -181,9 +183,13 @@ A market order trades only at or inside the band. The collar is the same as the 
 
 A limit state starts when the best bid is on the upper band, or the best offer is on the lower band. During a limit state, trading continues inside the band.
 
-If the limit state ends within 15 seconds, set a fresh reference from the 5-minute average and floor new band prices.
+The first reference price is configurable. The default is 100. A simulation may override it at initialization.
 
-If the limit state lasts the full 15 seconds, pause trading. After the pause, set the reference to the 5-minute average, not a reopening auction price. Auctions stay out of scope.
+If no trade occurred in the prior 5 minutes, the reference price stays constant.
+
+If the limit state ends within 15 seconds, set a fresh reference from the 5-minute average and floor new band prices. A limit state ends before 15 seconds when the limit-state quotes are fully executed or cancelled.
+
+If the limit state lasts the full 15 seconds, pause trading. The pause lasts 5 minutes. Pause length is configurable. During a pause, resting orders remain resting. New orders that arrive while trading is paused are cancelled. After the pause, set the reference to the 5-minute average, not a reopening auction price. Auctions stay out of scope.
 
 Where these simulation rules simplify NYSE:
 
@@ -197,7 +203,8 @@ Where these simulation rules simplify NYSE:
 
 ```mermaid
 flowchart TD
-  ref["Reference price: 5-minute rolling average of trades"]
+  first["First reference price: configurable, default 100.<br/>A simulation may override it at initialization."]
+  ref["Reference price: 5-minute rolling average of trades.<br/>If no trade occurred in the prior 5 minutes, the reference stays constant."]
   calc["lower = reference x (1 - band)<br/>upper = reference x (1 + band)"]
   floor["Floor both band prices to a whole tick"]
   bands["Bands apply for the whole session"]
@@ -210,17 +217,19 @@ flowchart TD
   cancel["Cancel unfilled quantity that cannot trade inside the band"]
   start{"Best bid on the upper band,<br/>or best offer on the lower band?"}
   limitState["Limit state starts. Trading continues inside the band."]
+  early["Ends before 15 seconds when the limit-state quotes<br/>are fully executed or cancelled"]
   exit15["Ends within 15 seconds:<br/>fresh reference from the 5-minute average,<br/>floor new band prices"]
-  pause["Lasts the full 15 seconds: pause trading"]
+  pause["Lasts the full 15 seconds: pause trading for 5 minutes.<br/>Pause length is configurable."]
+  paused["During the pause: resting orders remain resting.<br/>New orders that arrive are cancelled."]
   resume["After the pause, set the reference to the 5-minute average,<br/>not a reopening auction price"]
 
-  ref --> calc --> floor --> bands --> order
+  first --> ref --> calc --> floor --> bands --> order
   order --> limit --> reprice --> restore
   order --> market --> stop --> cancel
   bands --> start
   start -->|yes| limitState
-  limitState --> exit15
-  limitState --> pause --> resume
+  limitState --> early --> exit15
+  limitState --> pause --> paused --> resume
 ```
 
 ## Not permitted in v1
@@ -245,10 +254,4 @@ Latency is named only as a later study topic. No latency model is deferred into 
 
 ## Open questions
 
-Do not answer these in code unless Michael decides them.
-
-- How long the trading pause lasts after a limit state runs the full 15 seconds.
-- What ends a limit state before those 15 seconds expire.
-- How the first reference price is set before a 5-minute average of trades exists.
-- What an ordinary reference-price update does when no trade occurred in the prior 5 minutes.
-- What the exchange does with orders that arrive, or resting orders that remain, while trading is paused.
+None remain for the Project 1 LULD rules above.

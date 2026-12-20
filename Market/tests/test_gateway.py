@@ -182,7 +182,7 @@ def test_market_buy_walk_stops_at_available_buying_power() -> None:
             side=Side.SELL,
             order_type=OrderType.LIMIT,
             quantity=5,
-            price=200,
+            price=105,
             simulated_timestamp=2,
         )
     ).accepted
@@ -200,13 +200,13 @@ def test_market_buy_walk_stops_at_available_buying_power() -> None:
     assert result.accepted is True
     assert result.order is not None
     assert result.match is not None
-    # Reserve used best ask (100)*10 = 1000; uncapped walk would cost 1500.
-    # Cap fills while spend stays within available BP: 5@100 + 2@200 = 900.
-    assert result.order.executed_quantity == 7
-    assert result.order.remaining_quantity == 3
+    # Reserve used best ask (100)*10 = 1000. Second ask is inside the default band.
+    # Cap fills while spend stays within available BP: 5@100 + 4@105 = 920.
+    assert result.order.executed_quantity == 9
+    assert result.order.remaining_quantity == 1
     assert result.order.status is OrderStatus.PARTIALLY_FILLED
     assert gw.ledger.get(buyer) is not None
-    assert gw.ledger.get(buyer).cash == 100
+    assert gw.ledger.get(buyer).cash == 80
     assert gw.ledger.positions_and_cash_reconcile() is True
     assert result.events[0].event_type is EventType.ORDER_ACCEPTED
     assert all(e.event_type is EventType.TRADE_EXECUTED for e in result.events[1:])

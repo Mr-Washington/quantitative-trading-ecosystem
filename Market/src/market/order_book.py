@@ -68,9 +68,30 @@ class OrderBook:
 
         levels = self._levels_for(order.side)
         queue = levels.setdefault(order.price, deque())
-        queue.append(order.order_id)
+        self._insert_by_arrival(queue, order)
         self._orders_by_id[order.order_id] = order
         self._update_best_on_add(order.side, order.price)
+
+    def reprice(self, order_id: OrderId, new_price: int) -> Order:
+        """Move a resting order to ``new_price`` and keep its arrival sequence.
+
+        Insertion follows arrival sequence so an earlier order keeps time priority
+        at the destination price.
+        """
+        order = self._orders_by_id.get(order_id)
+        if order is None:
+            raise OrderNotFoundError(f"order {order_id} is unknown or already dead")
+        if new_price <= 0:
+            raise InvalidOrderError("resting limit price must be positive")
+        if new_price == order.price:
+            return order
+        self._remove_from_level(order)
+        order.price = new_price
+        levels = self._levels_for(order.side)
+        queue = levels.setdefault(order.price, deque())
+        self._insert_by_arrival(queue, order)
+        self._update_best_on_add(order.side, order.price)
+        return order
 
     def cancel(self, order_id: OrderId) -> Order:
         """Remove remaining quantity. Rejects unknown or already-dead orders."""
@@ -128,13 +149,27 @@ class OrderBook:
 
     def best_resting(self, side: Side) -> Order | None:
         """Earliest order at the best price on one side."""
-        price = self.best_bid() if side is Side.BUY else self.best_ask()
-        if price is None:
-            return None
-        queue = self._levels_for(side).get(price)
-        if not queue:
-            return None
-        return self._orders_by_id[queue[0]]
+        return self.best_resting_in_band(side)
+
+    def best_resting_in_band(
+        self,
+        side: Side,
+        *,
+        lower_band: int | None = None,
+        upper_band: int | None = None,
+    ) -> Order | None:
+        """Earliest order at the best in-band price. Prices outside the band are skipped."""
+        levels = self._levels_for(side)
+        prices = sorted(levels.keys(), reverse=(side is Side.BUY))
+        for price in prices:
+            if lower_band is not None and price < lower_band:
+                continue
+            if upper_band is not None and price > upper_band:
+                continue
+            queue = levels.get(price)
+            if queue:
+                return self._orders_by_id[queue[0]]
+        return None
 
     def get(self, order_id: OrderId) -> Order | None:
         return self._orders_by_id.get(order_id)
@@ -187,6 +222,16 @@ class OrderBook:
 
     def __len__(self) -> int:
         return len(self._orders_by_id)
+
+    def _insert_by_arrival(self, queue: deque[OrderId], order: Order) -> None:
+        """Keep FIFO by arrival sequence. New orders still append when they arrive last."""
+        insert_at = len(queue)
+        for index, existing_id in enumerate(queue):
+            existing = self._orders_by_id[existing_id]
+            if existing.arrival_sequence > order.arrival_sequence:
+                insert_at = index
+                break
+        queue.insert(insert_at, order.order_id)
 
     def _levels_for(self, side: Side) -> dict[int, deque[OrderId]]:
         if side is Side.BUY:

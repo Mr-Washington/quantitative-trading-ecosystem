@@ -51,6 +51,11 @@ class ScriptedCancel:
 
 
 @dataclass(frozen=True)
+class ScriptedLuld:
+    simulated_timestamp: int
+
+
+@dataclass(frozen=True)
 class HistoryWake:
     sequence: int
     simulated_timestamp: int
@@ -153,7 +158,9 @@ class Scheduler:
         self._permute_rng = random.Random(seed)
         self._rngs: dict[ParticipantId, random.Random] = {}
         self._wakes: dict[int, list[ParticipantId]] = {}
-        self._heap: list[tuple[int, int, ScriptedSubmit | ScriptedCancel]] = []
+        self._heap: list[
+            tuple[int, int, ScriptedSubmit | ScriptedCancel | ScriptedLuld]
+        ] = []
         self._enqueue_index = 0
 
     def register(self, participant_id: ParticipantId) -> random.Random:
@@ -193,7 +200,7 @@ class Scheduler:
 
     def enqueue(
         self,
-        command: ScriptedSubmit | ScriptedCancel,
+        command: ScriptedSubmit | ScriptedCancel | ScriptedLuld,
         timestamp: int,
         *,
         now: int | None,
@@ -214,11 +221,13 @@ class Scheduler:
             return None
         return min(times)
 
-    def pop_scripted(self, timestamp: int) -> list[ScriptedSubmit | ScriptedCancel]:
+    def pop_scripted(
+        self, timestamp: int
+    ) -> list[ScriptedSubmit | ScriptedCancel | ScriptedLuld]:
         """Scripted commands at ``timestamp``, in enqueue order."""
         if self._heap and self._heap[0][0] < timestamp:
             raise SchedulerError("scripted command left behind at an earlier timestamp")
-        commands: list[ScriptedSubmit | ScriptedCancel] = []
+        commands: list[ScriptedSubmit | ScriptedCancel | ScriptedLuld] = []
         while self._heap and self._heap[0][0] == timestamp:
             _, _, command = heapq.heappop(self._heap)
             commands.append(command)

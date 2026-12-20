@@ -24,6 +24,8 @@ class DeltaKind(Enum):
     ADD = "add"
     REMOVE = "remove"
     FILL = "fill"
+    REPRICE = "reprice"
+    REDUCE = "reduce"
 
 
 @dataclass(frozen=True)
@@ -37,6 +39,7 @@ class RestingOrderView:
     remaining_quantity: int
     arrival_sequence: int
     status: str
+    limit_price: int | None = None
 
 
 @dataclass(frozen=True)
@@ -91,6 +94,7 @@ def order_view(order: Order) -> RestingOrderView:
         remaining_quantity=order.remaining_quantity,
         arrival_sequence=order.arrival_sequence,
         status=order.status.value,
+        limit_price=order.limit_price,
     )
 
 
@@ -106,6 +110,7 @@ def order_from_view(view: RestingOrderView) -> Order:
         remaining_quantity=view.remaining_quantity,
         arrival_sequence=view.arrival_sequence,
         status=OrderStatus(view.status),
+        limit_price=view.limit_price,
     )
 
 
@@ -191,6 +196,20 @@ def _apply_delta(book: OrderBook, delta: BookDelta) -> None:
             return
         book.cancel(order_id)
         return
+    if delta.kind is DeltaKind.REPRICE:
+        if delta.order is None:
+            raise MarketDataError("reprice delta requires an order view")
+        if order_id not in book:
+            return
+        book.reprice(order_id, delta.order.price)
+        return
+    if delta.kind is DeltaKind.REDUCE:
+        if delta.order is None:
+            raise MarketDataError("reduce delta requires an order view")
+        if order_id not in book:
+            return
+        book.reduce_quantity(order_id, delta.order.remaining_quantity)
+        return
     if delta.kind is DeltaKind.FILL:
         if delta.fill_quantity is None or delta.fill_quantity <= 0:
             raise MarketDataError("fill delta requires a positive fill_quantity")
@@ -272,6 +291,7 @@ class MarketDataFeed:
                     order=order_view(match.incoming),
                 )
             )
+        self.observe_book_changes(result.book_changes)
 
     def observe_cancel(self, result: CancelResult) -> None:
         if not result.accepted or result.order is None:
@@ -279,6 +299,41 @@ class MarketDataFeed:
         self._pending.append(
             BookDelta(kind=DeltaKind.REMOVE, order_id=str(result.order.order_id))
         )
+        self.observe_book_changes(result.book_changes)
+
+    def observe_reduce(self, result) -> None:
+        if not result.accepted or result.order is None:
+            return
+        if result.order.remaining_quantity <= 0 or result.order.order_id not in self.book:
+            self._pending.append(
+                BookDelta(kind=DeltaKind.REMOVE, order_id=str(result.order.order_id))
+            )
+        else:
+            self._pending.append(
+                BookDelta(
+                    kind=DeltaKind.REDUCE,
+                    order_id=str(result.order.order_id),
+                    order=order_view(result.order),
+                )
+            )
+        self.observe_book_changes(result.book_changes)
+
+    def observe_book_changes(
+        self, changes: tuple[tuple[str, str, int], ...]
+    ) -> None:
+        for kind, order_id, _price in changes:
+            if kind != "reprice":
+                continue
+            order = self.book.get(OrderId(order_id))
+            if order is None:
+                continue
+            self._pending.append(
+                BookDelta(
+                    kind=DeltaKind.REPRICE,
+                    order_id=str(order.order_id),
+                    order=order_view(order),
+                )
+            )
 
     def on_clock_cycle(self, clock_cycle: int, simulated_timestamp: int) -> None:
         """Advance the feed clock. Snapshot every N cycles; else flush increments.

@@ -8,7 +8,7 @@ The values here record rules from the [exchange rulebook](../Research/exchange-r
 
 | File | What it records | Loaded today |
 | --- | --- | --- |
-| [instrument.yaml](instrument.yaml) | Stock `JPM`, tick size, and LULD defaults | Symbol and tick size (LULD still deferred in code) |
+| [instrument.yaml](instrument.yaml) | Stock `JPM`, tick size, and LULD defaults | Yes |
 | [accounts.yaml](accounts.yaml) | Buying power ratio, starting cash, mark/reserve rules, no short sales | Yes |
 | [matching.yaml](matching.yaml) | Continuous session, self-trade prevention, modification, validation rejections | Documented defaults; matching behavior lives in code/rulebook |
 | [limits.yaml](limits.yaml) | Minimum and maximum quantity | Left unset (no quantity-bound enforcement yet) |
