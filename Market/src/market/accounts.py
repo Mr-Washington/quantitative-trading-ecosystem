@@ -252,6 +252,33 @@ class AccountLedger:
             return
         # Incoming fills often hit before the incoming order is opened; ignore.
 
+    def reduce_open_order_quantity(self, order_id: OrderId, new_remaining: int) -> None:
+        """Release reserve for a quantity decrease. Zero remaining releases the order."""
+        if new_remaining < 0:
+            raise AccountError("remaining quantity cannot be negative")
+        for account in self._accounts.values():
+            open_order = account.open_orders.get(order_id)
+            if open_order is None:
+                continue
+            if new_remaining >= open_order.remaining_quantity:
+                raise AccountError("quantity decrease requires a smaller remaining quantity")
+            delta = open_order.remaining_quantity - new_remaining
+            if open_order.reserved_buying_power:
+                release_bp = open_order.price * delta
+                if release_bp > open_order.reserved_buying_power:
+                    raise AccountError("buy reserve underflow on quantity decrease")
+                open_order.reserved_buying_power -= release_bp
+                account.reserved_buying_power -= release_bp
+            if open_order.reserved_shares:
+                if delta > open_order.reserved_shares:
+                    raise AccountError("sell reserve underflow on quantity decrease")
+                open_order.reserved_shares -= delta
+                account.reserved_shares -= delta
+            open_order.remaining_quantity = new_remaining
+            if new_remaining == 0:
+                del account.open_orders[order_id]
+            return
+
     def release_open_order(self, order_id: OrderId) -> bool:
         """Release all reserves for an open order. Returns whether it was tracked."""
         for account in self._accounts.values():
@@ -278,7 +305,7 @@ class AccountLedger:
         if order.side is Side.BUY:
             if order.order_type is OrderType.MARKET:
                 raise AccountError("market orders do not rest or keep open reserves")
-            reserved_bp = order.price * order.remaining_quantity
+            reserved_bp = _buy_reserve_price(order) * order.remaining_quantity
             account.reserved_buying_power += reserved_bp
         else:
             reserved_shares = order.remaining_quantity
@@ -291,7 +318,7 @@ class AccountLedger:
             order_id=order.order_id,
             side=order.side,
             order_type=order.order_type,
-            price=order.price,
+            price=_buy_reserve_price(order) if order.side is Side.BUY else order.price,
             remaining_quantity=order.remaining_quantity,
             reserved_buying_power=reserved_bp,
             reserved_shares=reserved_shares,
@@ -342,3 +369,10 @@ class AccountLedger:
         if account is None:
             raise AccountError(f"unknown participant {participant_id}")
         return account
+
+
+def _buy_reserve_price(order: Order) -> int:
+    """Reserve the original limit so an LULD reprice does not free buying power."""
+    if order.limit_price is not None:
+        return order.limit_price
+    return order.price

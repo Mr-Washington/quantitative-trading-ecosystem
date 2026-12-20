@@ -35,6 +35,7 @@ from market.scheduler import (
     Scheduler,
     SchedulerError,
     ScriptedCancel,
+    ScriptedLuld,
     ScriptedSubmit,
 )
 
@@ -135,6 +136,11 @@ class FinalState:
     resting: tuple[tuple[str, str, int, int, str, str], ...]
     accounts: tuple[tuple[str, int, int, int, int, tuple[str, ...]], ...]
     last_trade_price: int | None
+    luld_reference: float
+    luld_lower: int
+    luld_upper: int
+    luld_limit_state: bool
+    luld_paused: bool
 
 
 @dataclass(frozen=True)
@@ -189,6 +195,8 @@ class SimulationRunner:
             tick_size=self.settings.instrument.tick_size,
             symbol=self.settings.instrument.symbol,
             event_log=self.event_log,
+            luld=self.settings.instrument.luld,
+            first_reference_price=scenario.luld_first_reference_price,
         )
         self.market_data = MarketDataFeed(
             self.book,
@@ -199,6 +207,7 @@ class SimulationRunner:
         self._fund_rng = random.Random(f"{scenario.random_seed}|fundamental")
         self._participants: dict[ParticipantId, Participant] = {}
         self._phase = "ready"
+        self._scheduled_luld: set[int] = set()
 
     @classmethod
     def from_scenario(
@@ -295,6 +304,7 @@ class SimulationRunner:
         )
         result = self.gateway.submit(request)
         self.market_data.observe_submit(result)
+        self._schedule_luld_deadline()
         return result
 
     def _deliver_cancel(
@@ -307,12 +317,14 @@ class SimulationRunner:
             participant_id, order_id, simulated_timestamp=simulated_timestamp
         )
         self.market_data.observe_cancel(result)
+        self._schedule_luld_deadline()
         return result
 
     def run(self) -> RunResult:
         if self._phase != "ready":
             raise RunnerError("simulation can only be run once")
         self._phase = "running"
+        self._schedule_luld_deadline()
         self.market_data.request_snapshot(0)
         session = self.scenario.session_length_ms
         previous = -1
@@ -325,6 +337,7 @@ class SimulationRunner:
                 raise RunnerError("simulated clock did not advance")
             previous = nxt
             self.clock = nxt
+            self._apply_luld_clock()
             self._maybe_drift_fundamental()
             for command in self.scheduler.pop_scripted(nxt):
                 self._apply_command(command)
@@ -389,6 +402,11 @@ class SimulationRunner:
             resting=tuple(resting),
             accounts=tuple(accounts),
             last_trade_price=self.ledger.last_trade_price,
+            luld_reference=self.gateway.luld.reference_price,
+            luld_lower=self.gateway.luld.lower_band,
+            luld_upper=self.gateway.luld.upper_band,
+            luld_limit_state=self.gateway.luld.in_limit_state,
+            luld_paused=self.gateway.luld.paused,
         )
 
     def _maybe_drift_fundamental(self) -> None:
@@ -400,7 +418,9 @@ class SimulationRunner:
         if nxt > 0:
             self.fundamental_value = nxt
 
-    def _apply_command(self, command: ScriptedSubmit | ScriptedCancel) -> None:
+    def _apply_command(
+        self, command: ScriptedSubmit | ScriptedCancel | ScriptedLuld
+    ) -> None:
         if isinstance(command, ScriptedSubmit):
             self._deliver_submit(command.request)
             return
@@ -411,7 +431,34 @@ class SimulationRunner:
                 command.simulated_timestamp,
             )
             return
+        if isinstance(command, ScriptedLuld):
+            self._apply_luld_clock()
+            return
         raise RunnerError(f"unknown scripted command {command!r}")
+
+    def _apply_luld_clock(self) -> None:
+        changes = self.gateway.advance_time(self.clock)
+        self.market_data.observe_book_changes(changes)
+        self._schedule_luld_deadline()
+
+    def _schedule_luld_deadline(self) -> None:
+        deadline = self.gateway.luld.next_deadline()
+        if deadline is None:
+            return
+        if deadline >= self.scenario.session_length_ms:
+            return
+        now = self._now()
+        if now is not None and deadline <= now:
+            return
+        if deadline in self._scheduled_luld:
+            return
+        try:
+            self.scheduler.enqueue(
+                ScriptedLuld(deadline), deadline, now=now
+            )
+        except SchedulerError:
+            return
+        self._scheduled_luld.add(deadline)
 
     def _wake(self, participant_id: ParticipantId, timestamp: int) -> None:
         self.event_log.record_wake(participant_id, timestamp)

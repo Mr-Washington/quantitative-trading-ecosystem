@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from market.accounts import AccountError, AccountLedger
-from market.config import ExchangeSettings, load_exchange_settings
+from market.config import ExchangeSettings, LuldSettings, load_exchange_settings
+from market.luld import LuldController
 from market.matching_engine import MatchResult, MatchingEngine
 from market.models import (
     EventId,
@@ -65,6 +66,7 @@ class SubmitResult:
     reason: str | None
     match: MatchResult | None
     events: list[MarketEvent]
+    book_changes: tuple[tuple[str, str, int], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,16 @@ class CancelResult:
     order: Order | None
     reason: str | None
     events: list[MarketEvent]
+    book_changes: tuple[tuple[str, str, int], ...] = ()
+
+
+@dataclass(frozen=True)
+class ReduceResult:
+    accepted: bool
+    order: Order | None
+    reason: str | None
+    events: list[MarketEvent]
+    book_changes: tuple[tuple[str, str, int], ...] = ()
 
 
 class Gateway:
@@ -91,6 +103,8 @@ class Gateway:
         tick_size: int,
         symbol: str,
         event_log: ExchangeEventLog | None = None,
+        luld: LuldSettings | None = None,
+        first_reference_price: int | None = None,
     ) -> None:
         if tick_size <= 0:
             raise GatewayError("tick size must be positive")
@@ -103,6 +117,14 @@ class Gateway:
         self.tick_size = tick_size
         self.symbol = symbol
         self._event_log = event_log
+        loaded_luld = (
+            luld if luld is not None else load_exchange_settings().instrument.luld
+        )
+        self.luld = LuldController(
+            loaded_luld,
+            tick_size=tick_size,
+            first_reference_price=first_reference_price,
+        )
         self._next_sequence = 1
         self._next_event_sequence = 1
         self._orders: dict[OrderId, Order] = {}
@@ -126,9 +148,16 @@ class Gateway:
             ledger,
             tick_size=loaded.instrument.tick_size,
             symbol=loaded.instrument.symbol,
+            luld=loaded.instrument.luld,
         )
 
+    def advance_time(self, simulated_timestamp: int) -> tuple[tuple[str, str, int], ...]:
+        """Advance LULD clocks. Used by the simulation controller."""
+        changes = self.luld.advance(simulated_timestamp, self.book)
+        return tuple(("reprice", order_id, price) for order_id, price in changes)
+
     def submit(self, request: OrderRequest) -> SubmitResult:
+        self.advance_time(request.simulated_timestamp)
         self.ledger.ensure_account(request.participant_id)
         rejection = self._validate_submit(request)
         if rejection is not None:
@@ -143,6 +172,24 @@ class Gateway:
             )
 
         order = self._accepted_order_shell(request)
+        if self.luld.paused:
+            order.status = OrderStatus.CANCELLED
+            self._orders[order.order_id] = order
+            events = [self._emit_accepted(order, request.simulated_timestamp)]
+            return SubmitResult(
+                accepted=True,
+                order=order,
+                reason=None,
+                match=None,
+                events=events,
+            )
+
+        if order.order_type is OrderType.LIMIT:
+            working = self.luld.reprice_incoming_limit(
+                order.side is Side.BUY, order.limit_price or order.price
+            )
+            order.price = working
+
         max_buy_notional = None
         if (
             request.side is Side.BUY
@@ -151,15 +198,23 @@ class Gateway:
             max_buy_notional = self.ledger.available_buying_power(
                 request.participant_id
             )
+        bands = self.luld.view() if self.luld.enabled else None
         match = self.engine.match(
             self.book,
             order,
             simulated_timestamp=request.simulated_timestamp,
             max_buy_notional=max_buy_notional,
+            lower_band=None if bands is None else bands.lower_band,
+            upper_band=None if bands is None else bands.upper_band,
         )
         self._apply_match_to_accounts(match)
         self._set_post_match_status(order, match)
         self._orders[order.order_id] = order
+        for trade in match.trades:
+            self.luld.record_trade(request.simulated_timestamp, trade.execution_price)
+        book_changes = self.luld.after_book_change(
+            request.simulated_timestamp, self.book
+        )
 
         events = [
             self._emit_accepted(order, request.simulated_timestamp),
@@ -174,6 +229,9 @@ class Gateway:
             reason=None,
             match=match,
             events=events,
+            book_changes=tuple(
+                ("reprice", order_id, price) for order_id, price in book_changes
+            ),
         )
 
     def cancel(
@@ -183,6 +241,7 @@ class Gateway:
         *,
         simulated_timestamp: int = 0,
     ) -> CancelResult:
+        self.advance_time(simulated_timestamp)
         resting = self.book.get(order_id)
         if resting is None:
             reason = "order is unknown or already dead"
@@ -217,11 +276,67 @@ class Gateway:
         cancelled.status = OrderStatus.CANCELLED
         self._orders[order_id] = cancelled
         events = [self._emit_cancel_order(cancelled, simulated_timestamp)]
+        book_changes = self.luld.after_book_change(simulated_timestamp, self.book)
         return CancelResult(
             accepted=True,
             order=cancelled,
             reason=None,
             events=events,
+            book_changes=tuple(
+                ("reprice", order_id, price) for order_id, price in book_changes
+            ),
+        )
+
+    def reduce_quantity(
+        self,
+        participant_id: ParticipantId,
+        order_id: OrderId,
+        new_remaining: int,
+        *,
+        simulated_timestamp: int = 0,
+    ) -> ReduceResult:
+        """Decrease remaining quantity. Keeps FIFO. Other changes stay cancel-and-new."""
+        self.advance_time(simulated_timestamp)
+        resting = self.book.get(order_id)
+        if resting is None or resting.participant_id != participant_id:
+            reason = "order is unknown or already dead"
+            events = [
+                self._emit_cancel_rejected(
+                    participant_id, order_id, reason, simulated_timestamp
+                )
+            ]
+            return ReduceResult(
+                accepted=False, order=None, reason=reason, events=events
+            )
+        if new_remaining < 0 or new_remaining >= resting.remaining_quantity:
+            reason = "quantity decrease requires a strictly smaller remaining quantity"
+            events = [
+                self._emit_cancel_rejected(
+                    participant_id, order_id, reason, simulated_timestamp
+                )
+            ]
+            return ReduceResult(
+                accepted=False, order=resting, reason=reason, events=events
+            )
+
+        self.ledger.reduce_open_order_quantity(order_id, new_remaining)
+        reduced = self.book.reduce_quantity(order_id, new_remaining)
+        if new_remaining == 0:
+            reduced.status = OrderStatus.CANCELLED
+            self._orders[order_id] = reduced
+            events = [self._emit_cancel_order(reduced, simulated_timestamp)]
+        else:
+            self._orders[order_id] = reduced
+            events = [self._emit_cancel_order(reduced, simulated_timestamp)]
+        book_changes = self.luld.after_book_change(simulated_timestamp, self.book)
+        return ReduceResult(
+            accepted=True,
+            order=reduced,
+            reason=None,
+            events=events,
+            book_changes=tuple(
+                ("reprice", oid, price) for oid, price in book_changes
+            ),
         )
 
     def _validate_submit(self, request: OrderRequest) -> str | None:
@@ -326,6 +441,7 @@ class Gateway:
             remaining_quantity=request.quantity,
             arrival_sequence=sequence,
             status=OrderStatus.OPEN,
+            limit_price=price if request.order_type is OrderType.LIMIT else None,
         )
 
     def _rejected_order(self, request: OrderRequest) -> Order:

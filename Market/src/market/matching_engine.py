@@ -41,6 +41,8 @@ class MatchingEngine:
         *,
         simulated_timestamp: int = 0,
         max_buy_notional: int | None = None,
+        lower_band: int | None = None,
+        upper_band: int | None = None,
     ) -> MatchResult:
         self._validate_incoming(book, incoming)
         if max_buy_notional is not None and max_buy_notional < 0:
@@ -54,8 +56,12 @@ class MatchingEngine:
         spent = 0
 
         while incoming.remaining_quantity > 0:
-            resting = book.best_resting(opposite)
-            if resting is None or not _price_eligible(incoming, resting):
+            resting = book.best_resting_in_band(
+                opposite, lower_band=lower_band, upper_band=upper_band
+            )
+            if resting is None or not _price_eligible(
+                incoming, resting, lower_band=lower_band, upper_band=upper_band
+            ):
                 break
             if resting.participant_id == incoming.participant_id:
                 book.cancel(resting.order_id)
@@ -130,12 +136,30 @@ class MatchingEngine:
             raise MatchingError("limit price must be positive")
 
 
-def _price_eligible(incoming: Order, resting: Order) -> bool:
+def _price_eligible(
+    incoming: Order,
+    resting: Order,
+    *,
+    lower_band: int | None,
+    upper_band: int | None,
+) -> bool:
+    if not _inside_band(resting.price, lower_band, upper_band):
+        return False
     if incoming.order_type is OrderType.MARKET:
         return True
     if incoming.side is Side.BUY:
         return resting.price <= incoming.price
     return resting.price >= incoming.price
+
+
+def _inside_band(
+    price: int, lower_band: int | None, upper_band: int | None
+) -> bool:
+    if lower_band is not None and price < lower_band:
+        return False
+    if upper_band is not None and price > upper_band:
+        return False
+    return True
 
 
 def _assert_not_crossed(book: OrderBook) -> None:

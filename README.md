@@ -4,7 +4,7 @@ Project 1 is the simulated exchange (local, discrete-event, deterministic). Late
 
 **Status:** Local milestones **1–8 are done** — rulebook, order book, matching, gateway/accounts, simulation controller, market-data feed + rebuild, scripted participants, and diagnostics/stress scenarios.
 
-The [Market](Market/README.md) package implements the full Project 1 path: validate → match (price-time) → update cash/positions → publish events; full-book snapshots plus increments; one buyer, one seller, and one noise trader; named scenarios with metrics and plots. Fees and position limits remain deferred. LULD simulation rules are in the [exchange rulebook](Research/exchange-rulebook.md#limit-up-limit-down); LULD is not implemented in Market yet. Agentic agents and feed-only observation are later work.
+The [Market](Market/README.md) package implements the full Project 1 path: validate → match (price-time) → update cash/positions → publish events; full-book snapshots plus increments; one buyer, one seller, and one noise trader; named scenarios with metrics, plots, a profile, replay, and an explanation. Fees and position limits remain deferred. LULD simulation rules are in the [exchange rulebook](Research/exchange-rulebook.md#limit-up-limit-down) and run on the exchange path. Agentic agents and feed-only observation are later work.
 
 ## Quick start
 

@@ -26,9 +26,20 @@ class AccountsSettings:
 
 
 @dataclass(frozen=True)
+class LuldSettings:
+    enabled: bool
+    first_reference_price: int
+    limit_state_seconds: int
+    pause_seconds: int
+    reference_window_minutes: int
+    band_percent: int
+
+
+@dataclass(frozen=True)
 class InstrumentSettings:
     symbol: str
     tick_size: int
+    luld: LuldSettings
 
 
 @dataclass(frozen=True)
@@ -110,6 +121,8 @@ class ScenarioConfig:
     session_length_ms: int
     snapshot_clock_cycles_release: int = DEFAULT_SNAPSHOT_CLOCK_CYCLES_RELEASE
     participant_settings: ParticipantSettings | None = None
+    # Optional initialization override for the LULD first reference price.
+    luld_first_reference_price: int | None = None
 
 
 def default_config_dir() -> Path:
@@ -184,12 +197,24 @@ def load_scenario(path: Path) -> ScenarioConfig:
 
     participant_settings = _load_participant_settings(raw.get("participant_settings"))
 
+    luld_first_reference_price = None
+    if (
+        "luld_first_reference_price" in raw
+        and raw["luld_first_reference_price"] is not None
+    ):
+        luld_first_reference_price = _require_int(
+            raw["luld_first_reference_price"], "luld_first_reference_price"
+        )
+        if luld_first_reference_price <= 0:
+            raise ConfigError("luld_first_reference_price must be positive")
+
     return ScenarioConfig(
         random_seed=random_seed,
         starting_price=starting_price,
         session_length_ms=session_length_ms,
         snapshot_clock_cycles_release=snapshot_clock_cycles_release,
         participant_settings=participant_settings,
+        luld_first_reference_price=luld_first_reference_price,
     )
 
 
@@ -362,6 +387,8 @@ def load_exchange_settings(config_dir: Path | None = None) -> ExchangeSettings:
     except (KeyError, TypeError, ValueError) as exc:
         raise ConfigError(f"invalid instrument.yaml: {exc}") from exc
 
+    luld = _load_luld(instrument_raw.get("luld"))
+
     if starting_cash < 0:
         raise ConfigError("starting_cash cannot be negative")
     if buying_power_ratio <= 0:
@@ -379,8 +406,42 @@ def load_exchange_settings(config_dir: Path | None = None) -> ExchangeSettings:
             buying_power_ratio=buying_power_ratio,
             short_sales=short_sales,
         ),
-        instrument=InstrumentSettings(symbol=symbol, tick_size=tick_size),
+        instrument=InstrumentSettings(symbol=symbol, tick_size=tick_size, luld=luld),
     )
+
+
+def _load_luld(raw: object | None) -> LuldSettings:
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError("instrument luld must be a mapping")
+    enabled = raw.get("enabled", True)
+    if type(enabled) is not bool:
+        raise ConfigError("luld.enabled must be a boolean")
+    first_reference_price = _luld_positive_int(raw, "first_reference_price", 100)
+    limit_state_seconds = _luld_positive_int(raw, "limit_state_seconds", 15)
+    pause_seconds = _luld_positive_int(raw, "pause_seconds", 300)
+    reference_window_minutes = _luld_positive_int(raw, "reference_window_minutes", 5)
+    band_percent = _luld_positive_int(raw, "band_percent", 5)
+    return LuldSettings(
+        enabled=enabled,
+        first_reference_price=first_reference_price,
+        limit_state_seconds=limit_state_seconds,
+        pause_seconds=pause_seconds,
+        reference_window_minutes=reference_window_minutes,
+        band_percent=band_percent,
+    )
+
+
+def _luld_positive_int(raw: dict, key: str, default: int) -> int:
+    if key not in raw or raw[key] is None:
+        return default
+    value = raw[key]
+    if type(value) is not int:
+        raise ConfigError(f"luld.{key} must be an integer")
+    if value <= 0:
+        raise ConfigError(f"luld.{key} must be positive")
+    return value
 
 
 def _load_yaml(path: Path) -> dict:

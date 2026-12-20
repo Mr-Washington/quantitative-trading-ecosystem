@@ -133,7 +133,7 @@ Fresh runs with `session_length_ms` overridden to **3,000** for comparable wall 
 
 ## Deferred (not in Project 1 completion)
 
-Fees, position limits, LULD in the engine, auctions, latency model, agentic participants, feed-only observation. LULD simulation rules, including band floor and resume, are in the [exchange rulebook](exchange-rulebook.md#limit-up-limit-down).
+Fees, position limits, auctions, latency model, agentic participants, feed-only observation. LULD simulation rules, including band floor, limit state, and pause, are in the [exchange rulebook](exchange-rulebook.md#limit-up-limit-down) and run on the exchange path.
 
 ### Re-run
 

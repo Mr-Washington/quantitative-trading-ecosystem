@@ -60,6 +60,8 @@ class Order:
     remaining_quantity: int
     arrival_sequence: int
     status: OrderStatus = OrderStatus.OPEN
+    # Original limit before any LULD reprice. None means the working price is the limit.
+    limit_price: int | None = None
 
 
 @dataclass(frozen=True)
