@@ -95,7 +95,7 @@ Decided matching rules:
 - Full fills, partial fills, and multiple counterparties are in scope.
 - Execution price is the resting order's price.
 - A buy limit trades with resting sells at or below the buyer's limit. A sell limit trades with resting buys at or above the seller's limit.
-- A market buy trades with any resting sell. A market sell trades with any resting bid. The order walks the opposite book in price-time priority until filled or liquidity is exhausted. Portions may execute at different resting prices. Market orders never rest.
+- A market buy trades with a resting sell at or inside the band. A market sell trades with a resting bid at or inside the band. The order walks the opposite book in price-time priority until filled, liquidity is exhausted, or the next resting price is outside the band. Portions may execute at different resting prices. Market orders never rest. Unfilled market quantity that cannot trade inside the band is cancelled.
 - A market buy also stops when the next share would exceed available buying power measured at submit. The gateway passes that budget into matching.
 - Better price first. Higher bid is better. Lower ask is better. At the same price, earlier arrival ranks first.
 - Self-trade prevention cancels the resting order. The incoming taking order continues against other liquidity.

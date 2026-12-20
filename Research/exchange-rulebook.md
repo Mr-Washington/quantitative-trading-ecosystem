@@ -14,9 +14,9 @@ Validation rejects an off-tick price, a non-positive price, insufficient availab
 
 The incoming order matches eligible opposite-side orders until it cannot match further. A match may be a full fill, a partial fill, or a trade against more than one counterparty. The execution price is the resting order's price.
 
-A buy limit may trade with a resting sell at or below the buyer's limit. A sell limit may trade with a resting buy at or above the seller's limit. A market buy may trade with any resting sell. A market sell may trade with any resting bid. Among eligible resting orders, a better price takes precedence. At the same price, the earlier arrival ranks first. On the bid side a higher price is better. On the ask side a lower price is better.
+A buy limit may trade with a resting sell at or below the buyer's limit. A sell limit may trade with a resting buy at or above the seller's limit. A market buy may trade with a resting sell at or inside the band. A market sell may trade with a resting bid at or inside the band. Among eligible resting orders, a better price takes precedence. At the same price, the earlier arrival ranks first. On the bid side a higher price is better. On the ask side a lower price is better.
 
-A market order walks the opposite book in that price-time order until its remaining quantity is gone or opposite liquidity is exhausted. Portions of one market order may execute at different resting prices. Each execution price is still the resting order's price. Market orders are never added to the book. A market buy also stops when the next share would exceed available buying power at submit time; unfilled residual is cancelled.
+A market order walks the opposite book in that price-time order until its remaining quantity is gone, opposite liquidity is exhausted, or the next resting price is outside the band. Portions of one market order may execute at different resting prices. Each execution price is still the resting order's price. Market orders are never added to the book. A market buy also stops when the next share would exceed available buying power at submit time. Unfilled market quantity that cannot trade inside the band is cancelled.
 
 If the incoming taking order would trade with that participant's own resting order, self-trade prevention cancels the resting order. The incoming order then continues to match against other liquidity.
 
@@ -32,7 +32,7 @@ Mark-to-market is position times last trade price for the symbol, or the scenari
 
 On the valid path, after matching, the residual rule, and account updates, the event log publishes `OrderAccepted` first, then zero or more `TradeExecuted` events in fill order. `OrderAccepted` carries remaining quantity so consumers can tell whether anything rested; there is no separate resting event.
 
-The instrument is the stock `JPM`. Prices are integer ticks. Tick size defaults to 1 and is configurable. Price bands use limit-up limit-down. The limit-state length, reference window, and band width have defaults. What happens when a limit state ends is not decided, so this walkthrough states no resume action.
+The instrument is the stock `JPM`. Prices are integer ticks. Tick size defaults to 1 and is configurable. Price bands use the simulation [limit-up limit-down](#limit-up-limit-down) rules. Bands apply for the whole session. An incoming limit order priced through a band is repriced to the band and keeps its time priority. The [LULD flow](#luld-flow) diagram shows reference price, band floor, order handling, limit state, and resume.
 
 The remaining gaps are the [open questions](#open-questions).
 
@@ -51,12 +51,7 @@ The remaining gaps are the [open questions](#open-questions).
 - Tick size defaults to 1 and is a configurable parameter.
 - Off-tick means not a multiple of the configured tick size. Off-tick prices are rejected during order validation, before the book changes.
 - Non-positive prices are rejected during order validation, before the book changes.
-- Price bands use limit-up limit-down (LULD). These defaults are configurable:
-  - Limit state: 15 seconds.
-  - Reference price: a 5 minute rolling average.
-  - Band: 5%.
-- How the 5% band rounds onto integer ticks is not specified.
-- What happens when a limit state ends and trading resumes is not decided. No resume action is specified.
+- Price bands use the simulation limit-up limit-down rules in [Limit-up limit-down](#limit-up-limit-down).
 - Quantities are integer units.
 - Minimum quantity and maximum quantity are configurable parameters. No values are chosen, so they do not yet constrain an order.
 - An order distinguishes original quantity, executed quantity, and remaining quantity.
@@ -101,11 +96,12 @@ No invalid order changes the book.
 - An incoming order matches eligible opposite-side orders until it cannot match further.
 - Full fills, partial fills, and multiple counterparties are in scope.
 - Execution price, in this baseline, is the resting order's price.
-- A buy limit may trade with a resting sell at or below the buyer's limit.
-- A sell limit may trade with a resting buy at or above the seller's limit.
-- A market buy may trade with any resting sell. A market sell may trade with any resting bid.
+- A buy limit may trade with a resting sell at or below the buyer's limit, and only at or inside the band.
+- A sell limit may trade with a resting buy at or above the seller's limit, and only at or inside the band.
+- A market buy may trade with a resting sell at or inside the band. A market sell may trade with a resting bid at or inside the band.
+- A market order stops when the next resting price is outside the band. Unfilled market quantity that cannot trade inside the band is cancelled.
 - A market buy is rejected when the ask book is empty. A market sell is rejected when the bid book is empty.
-- A market order walks opposite liquidity in price-time priority until filled or liquidity is exhausted. Portions may execute at different resting prices. Market orders never rest.
+- A market order walks opposite liquidity in price-time priority until filled, liquidity is exhausted, or the next resting price is outside the band. Portions may execute at different resting prices. Market orders never rest.
 - A market buy also stops when the next share would cost more than remaining available buying power measured at submit time. Unfilled residual is cancelled and does not rest. Status stays `PARTIALLY_FILLED` when some quantity executed, or `CANCELLED` when none did.
 - A better price takes precedence. A higher bid is better than a lower bid. A lower ask is better than a higher ask.
 - At the same price, earlier arrival ranks first.
@@ -116,8 +112,8 @@ No invalid order changes the book.
 
 ### Residual quantity and the resting book
 
-- Unfilled residual quantity of a limit order rests in the book.
-- An unfilled market order is cancelled, not left resting. A partial fill does not change that: the quantity that did not trade is cancelled.
+- Unfilled residual quantity of a limit order rests in the book. A limit order that was repriced to a band rests at its current working price.
+- An unfilled market order is cancelled, not left resting. A partial fill does not change that: the quantity that did not trade is cancelled. Quantity that cannot trade inside the band is cancelled the same way.
 - The live resting book must not contain prices that could immediately cross, assuming every book change passes through the matching engine.
 - Cancelling an order removes its remaining quantity.
 
@@ -156,6 +152,77 @@ No invalid order changes the book.
 - The same configuration, seed, and initial conditions reproduce the same event history and final state.
 - Milestone 7/8 runs end when simulated time reaches `session_length_ms`.
 
+### Limit-up limit-down
+
+These are simulation rules for this exchange. They are not a copy of NYSE or of the Limit Up-Limit Down Plan.
+
+Bands apply for the whole session, not only during a limit state. Trading may occur at a band price. Trading may not occur below the lower band or above the upper band.
+
+Configurable defaults:
+
+- Band percent: 5%.
+- Limit state: 15 seconds.
+- Reference window: 5 minutes.
+
+The reference price is the 5-minute rolling average of trades.
+
+Compute the unrounded band prices from that reference:
+
+- lower = reference × (1 − band)
+- upper = reference × (1 + band)
+
+Floor both band prices to a whole tick. Example: reference 101 and a 5% band give 95.95 and 106.05, which floor to 95 and 106. Prices are integer ticks.
+
+Ordinary reference-price updates require at least a 1% move, and a new reference price lasts at least 30 seconds.
+
+A limit order priced through the band is repriced to the band. It is not rejected and not cancelled. A buy limit priced above the upper band is repriced to the upper band. A sell limit priced below the lower band is repriced to the lower band. The order keeps its time priority. Do not add a new sequence number. If the band later includes the original limit, restore that original limit. The order still keeps its time priority.
+
+A market order trades only at or inside the band. The collar is the same as the band. There is no separate NYSE collar percentage. Unfilled market quantity that cannot trade inside the band is cancelled.
+
+A limit state starts when the best bid is on the upper band, or the best offer is on the lower band. During a limit state, trading continues inside the band.
+
+If the limit state ends within 15 seconds, set a fresh reference from the 5-minute average and floor new band prices.
+
+If the limit state lasts the full 15 seconds, pause trading. After the pause, set the reference to the 5-minute average, not a reopening auction price. Auctions stay out of scope.
+
+Where these simulation rules simplify NYSE:
+
+- Band prices use a whole-tick floor.
+- The band percent is configurable.
+- The market-order collar equals the band.
+- After a pause, the reference is the 5-minute average.
+- A repriced order keeps its time priority.
+
+#### LULD flow
+
+```mermaid
+flowchart TD
+  ref["Reference price: 5-minute rolling average of trades"]
+  calc["lower = reference x (1 - band)<br/>upper = reference x (1 + band)"]
+  floor["Floor both band prices to a whole tick"]
+  bands["Bands apply for the whole session"]
+  order{"Incoming order"}
+  limit["Limit order priced through the band"]
+  reprice["Reprice to the band. Do not reject or cancel.<br/>Keep time priority. Do not add a sequence number."]
+  restore["If the band later includes the original limit, restore it"]
+  market["Market order"]
+  stop["Trade only at or inside the band. Collar equals the band."]
+  cancel["Cancel unfilled quantity that cannot trade inside the band"]
+  start{"Best bid on the upper band,<br/>or best offer on the lower band?"}
+  limitState["Limit state starts. Trading continues inside the band."]
+  exit15["Ends within 15 seconds:<br/>fresh reference from the 5-minute average,<br/>floor new band prices"]
+  pause["Lasts the full 15 seconds: pause trading"]
+  resume["After the pause, set the reference to the 5-minute average,<br/>not a reopening auction price"]
+
+  ref --> calc --> floor --> bands --> order
+  order --> limit --> reprice --> restore
+  order --> market --> stop --> cancel
+  bands --> start
+  start -->|yes| limitState
+  limitState --> exit15
+  limitState --> pause --> resume
+```
+
 ## Not permitted in v1
 
 - Live order routing, or a connection to a real venue.
@@ -180,5 +247,8 @@ Latency is named only as a later study topic. No latency model is deferred into 
 
 Do not answer these in code unless Michael decides them.
 
-- How the 5% LULD band rounds onto integer ticks.
-- What happens when an LULD limit state ends and trading resumes. The limit-state length is 15 seconds by default. No resume action is specified. Behavior while a limit state is in effect was not stated, so none is implied.
+- How long the trading pause lasts after a limit state runs the full 15 seconds.
+- What ends a limit state before those 15 seconds expire.
+- How the first reference price is set before a 5-minute average of trades exists.
+- What an ordinary reference-price update does when no trade occurred in the prior 5 minutes.
+- What the exchange does with orders that arrive, or resting orders that remain, while trading is paused.

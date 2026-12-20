@@ -10,6 +10,7 @@ Read the [exchange rulebook](exchange-rulebook.md) before changing matching or a
 | [Architecture](architecture.md) | Components, system diagram, module and milestone map, determinism |
 | [Exchange operations](exchange-operations.md) | Valid/invalid order paths, component responsibilities, chunk boundaries |
 | [Exchange rulebook](exchange-rulebook.md) | Decided behavior, v1 prohibitions, deferred work, open questions |
+| [LULD flow](exchange-rulebook.md#luld-flow) | Diagram of reference price, band floor, order handling, limit state, and resume |
 | [Learning topics](learning-topics.md) | Study notes: microstructure, book, time, accounts, data, tests |
 | [Milestones](milestones.md) | Build order; milestones 1–8 marked done when complete |
 | [Project 1 milestone report](project-1-milestone-report.md) | Runs, trading snippet, scenarios, benchmarks ([PDF](project-1-milestone-report.pdf); regenerate via [`_render_milestone_report_pdf.py`](_render_milestone_report_pdf.py)) |

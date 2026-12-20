@@ -5,12 +5,18 @@ symbol: JPM
 # Prices are integer ticks. Tick size defaults to 1 and is configurable.
 tick_size: 1
 
-# Price bands use limit-up limit-down (LULD). Each default below is configurable.
+# Price bands use the simulation limit-up limit-down rules in Research/exchange-rulebook.md.
+# Bands apply for the whole session. Each default below is configurable.
+# lower = reference * (1 - band), upper = reference * (1 + band). Floor both band prices to a whole tick.
+# Example: reference 101 and band_percent 5 give 95.95 and 106.05, floored to 95 and 106.
 luld:
   enabled: true
-  # Limit-state length. What happens when the limit state ends and trading resumes is not decided.
+  # Limit-state length. If the limit state ends within this time, set a fresh reference
+  # from the 5-minute average and floor new band prices. If it lasts the full length, pause trading.
+  # After the pause, set the reference to the 5-minute average, not a reopening auction price.
+  # Pause length is not decided.
   limit_state_seconds: 15
-  # Reference price: a rolling average over this window.
+  # Reference price: a rolling average of trades over this window.
   reference_window_minutes: 5
-  # Band width. How this percent rounds onto integer ticks is not specified.
+  # Band width. Band prices are floored to a whole tick. The market-order collar equals the band.
   band_percent: 5
