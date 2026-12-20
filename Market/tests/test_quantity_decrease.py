@@ -1,4 +1,4 @@
-"""Gateway quantity decrease keeps FIFO; other modifications stay cancel-and-new."""
+"""Gateway quantity decrease keeps FIFO; an increase is cancel-and-new."""
 
 from __future__ import annotations
 
@@ -65,16 +65,47 @@ def test_gateway_quantity_decrease_keeps_fifo() -> None:
     assert fill.match.trades[0].resting_order_id == earlier.order.order_id
 
 
-def test_quantity_increase_is_rejected() -> None:
+def test_quantity_increase_cancels_and_loses_fifo() -> None:
     gw = _gateway()
-    buyer = ParticipantId("Buyer1")
-    gw.ledger.ensure_account(buyer)
-    posted = gw.submit(OrderRequest(buyer, Side.BUY, OrderType.LIMIT, 2, 1, 100))
-    assert posted.order is not None
-    result = gw.reduce_quantity(
-        buyer, posted.order.order_id, 3, simulated_timestamp=2
+    first = ParticipantId("Buyer1")
+    second = ParticipantId("Buyer2")
+    seller = ParticipantId("Seller1")
+    gw.ledger.ensure_account(first)
+    gw.ledger.ensure_account(second)
+    gw.ledger.ensure_account(seller, position=10)
+
+    earlier = gw.submit(
+        OrderRequest(first, Side.BUY, OrderType.LIMIT, 3, 1, 100)
     )
-    assert result.accepted is False
-    resting = gw.book.get(posted.order.order_id)
-    assert resting is not None
-    assert resting.remaining_quantity == 2
+    later = gw.submit(
+        OrderRequest(second, Side.BUY, OrderType.LIMIT, 3, 2, 100)
+    )
+    assert earlier.order is not None and later.order is not None
+    original_id = earlier.order.order_id
+    original_sequence = earlier.order.arrival_sequence
+
+    increased = gw.modify_quantity(
+        first, original_id, 5, simulated_timestamp=3
+    )
+    assert increased.accepted is True
+    assert increased.cancelled_order_id == original_id
+    assert increased.order is not None
+    assert increased.order.order_id != original_id
+    assert increased.order.arrival_sequence > original_sequence
+    assert increased.order.remaining_quantity == 5
+    assert gw.book.get(original_id) is None
+
+    resting = gw.book.resting_orders(Side.BUY)
+    assert [order.order_id for order in resting] == [
+        later.order.order_id,
+        increased.order.order_id,
+    ]
+    account = gw.ledger.get(first)
+    assert account is not None
+    assert account.reserved_buying_power == 500
+
+    fill = gw.submit(
+        OrderRequest(seller, Side.SELL, OrderType.LIMIT, 3, 4, 100)
+    )
+    assert fill.match is not None
+    assert fill.match.trades[0].resting_order_id == later.order.order_id
