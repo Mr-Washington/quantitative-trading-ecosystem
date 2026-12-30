@@ -114,7 +114,7 @@ def parse_scenario_list(values: list[str] | None) -> tuple[str, ...]:
 
 def run_once(scenario: ScenarioConfig) -> tuple[SimulationRunner, RunResult]:
     runner = SimulationRunner(scenario)
-    runner.register_scripted_participants()
+    runner.register_scenario_participants()
     result = runner.run()
     return runner, result
 

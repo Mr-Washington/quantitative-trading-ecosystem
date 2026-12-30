@@ -1,0 +1,3 @@
+# Local test config for placeholder_bid2.
+# Omitted keys use Config/accounts.yaml defaults. This is not a general market rule.
+starting_position: 0

@@ -4,7 +4,7 @@ Project 1 simulated exchange package. Local milestones **2–8** are implemented
 
 The discrete-event controller owns simulated time and a minimal event log. Same scenario, seed, and initial conditions reproduce the same history and final state. Same-timestamp wakes use a seeded random permute; each wake’s orders apply before the next wake. Invalid orders never change the book. Cash and positions reconcile to the trade ledger. Market data publishes full-book snapshots (on demand and every `snapshot_clock_cycles_release` cycles) plus required increments for rebuild. Scripted buyer, seller, and noise traders exercise the path; diagnostics write summaries and three plots.
 
-Fees and position limits remain deferred. LULD runs on the exchange path from the [exchange rulebook](../Research/exchange-rulebook.md). Participants may use the live book for now; feed-only observation and agentic agents are later work. Read the rulebook before extending behavior.
+Fees and position limits remain deferred. LULD runs on the exchange path from the [exchange rulebook](../Research/exchange-rulebook.md). Scripted buyer, seller, and noise stay as a fallback. A scenario may instead list many participants, each with a placeholder agent and a local account YAML. Participants may use the live book for now; feed-only observation and Stage 2.3 AI agents are later work. Read the rulebook before extending behavior.
 
 Project defaults live in [Config](../Config/README.md) (`starting_cash`, `buying_power_ratio`, `symbol`, `tick_size`). Scenario knobs live in [configs/](configs/) — see [configs/README.md](configs/README.md).
 
@@ -29,7 +29,7 @@ Requires Python >= 3.11. Dependencies: PyYAML, matplotlib (see `pyproject.toml`)
 | --- | --- |
 | `pyproject.toml` | Package metadata; Python >= 3.11 |
 | `configs/` | Scenario YAML (seed, session, snapshot cadence, participants) |
-| `configs/README.md` | Scenario and `participant_settings` documentation |
+| `configs/README.md` | Scenario, `participant_settings`, and multi-participant list |
 | `src/market/models.py` | Orders, trades, events |
 | `src/market/config.py` | Loads `Config/` defaults and scenario YAML |
 | `src/market/order_book.py` | Bids, asks, price levels |
@@ -38,10 +38,11 @@ Requires Python >= 3.11. Dependencies: PyYAML, matplotlib (see `pyproject.toml`)
 | `src/market/accounts.py` | Cash, positions, reserves, trade ledger |
 | `src/market/market_data.py` | Full snapshots, increments, rebuild helpers |
 | `src/market/scheduler.py` | Event queue and in-memory event log |
-| `src/market/participants.py` | Scripted buyer, seller, noise trader |
+| `src/market/participants.py` | Scripted buyer, seller, noise trader (fallback) |
+| `src/market/agents.py` | Placeholder agents for the multi-participant layer |
 | `src/market/metrics.py` | Run statistics and diagnostic plots |
-| `src/market/runner.py` | Clock, wakes, scripted registration, feed wiring |
-| `tests/` | Book, match, gateway, accounts, config, market data, runner, replay, participants, metrics |
+| `src/market/runner.py` | Clock, wakes, scripted and multi-participant registration, feed wiring |
+| `tests/` | Book, match, gateway, accounts, config, market data, runner, replay, participants, multi-participant, metrics |
 | `src/market/luld.py` | Whole-session bands, limit state, and pause |
 | `src/market/invariants.py` | Finished-run accounting, book, matching, and feed checks |
 | `src/market/replay_gate.py` | Named-scenario replay, feed rebuild, and invariant gate |

@@ -113,6 +113,29 @@ class ParticipantSettings:
 
 
 @dataclass(frozen=True)
+class ParticipantAccountConfig:
+    """Local account values for one participant. Not a general market rule."""
+
+    starting_cash: int
+    starting_position: int
+    buying_power_ratio: int
+    short_sales: bool
+    source_path: Path
+
+
+@dataclass(frozen=True)
+class ParticipantSpec:
+    """One configured participant: strategy, instance, wake, and account YAML."""
+
+    strategy_name: str
+    instance: int
+    participant_id: str
+    wake_interval_ms: int
+    first_wake_ms: int
+    account: ParticipantAccountConfig
+
+
+@dataclass(frozen=True)
 class ScenarioConfig:
     """Run knobs from Market/configs."""
 
@@ -123,6 +146,8 @@ class ScenarioConfig:
     participant_settings: ParticipantSettings | None = None
     # Optional initialization override for the LULD first reference price.
     luld_first_reference_price: int | None = None
+    # Multi-participant list. Empty means the scripted buyer/seller/noise fallback.
+    participants: tuple[ParticipantSpec, ...] = ()
 
 
 def default_config_dir() -> Path:
@@ -195,7 +220,17 @@ def load_scenario(path: Path) -> ScenarioConfig:
     if snapshot_clock_cycles_release <= 0:
         raise ConfigError("snapshot_clock_cycles_release must be positive")
 
-    participant_settings = _load_participant_settings(raw.get("participant_settings"))
+    if raw.get("participants") is not None and raw.get("participant_settings") is not None:
+        raise ConfigError(
+            "scenario cannot set both participants and participant_settings"
+        )
+
+    participant_settings = None
+    participants: tuple[ParticipantSpec, ...] = ()
+    if raw.get("participants") is not None:
+        participants = _load_participants(raw.get("participants"), Path(path).parent)
+    else:
+        participant_settings = _load_participant_settings(raw.get("participant_settings"))
 
     luld_first_reference_price = None
     if (
@@ -215,7 +250,122 @@ def load_scenario(path: Path) -> ScenarioConfig:
         snapshot_clock_cycles_release=snapshot_clock_cycles_release,
         participant_settings=participant_settings,
         luld_first_reference_price=luld_first_reference_price,
+        participants=participants,
     )
+
+
+PLACEHOLDER_STRATEGIES = frozenset({"placeholder_bid", "placeholder_ask"})
+
+
+def participant_id_for(strategy_name: str, instance: int) -> str:
+    """Decided participant ID format: {strategy_name}{n}."""
+    return f"{strategy_name}{instance}"
+
+
+def load_participant_account(
+    path: Path, defaults: AccountsSettings | None = None
+) -> ParticipantAccountConfig:
+    """Load one participant account YAML. Omitted keys use Config/accounts.yaml."""
+    loaded_defaults = defaults if defaults is not None else load_exchange_settings().accounts
+    account_path = Path(path)
+    if not account_path.is_file():
+        raise ConfigError(f"missing participant account YAML: {account_path}")
+    with account_path.open(encoding="utf-8") as handle:
+        raw = yaml.safe_load(handle)
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise ConfigError(f"participant account YAML must be a mapping: {account_path}")
+
+    starting_cash = loaded_defaults.starting_cash
+    if "starting_cash" in raw and raw["starting_cash"] is not None:
+        starting_cash = _require_int(raw["starting_cash"], "starting_cash")
+    starting_position = 0
+    if "starting_position" in raw and raw["starting_position"] is not None:
+        starting_position = _require_int(raw["starting_position"], "starting_position")
+    buying_power_ratio = loaded_defaults.buying_power_ratio
+    if "buying_power_ratio" in raw and raw["buying_power_ratio"] is not None:
+        buying_power_ratio = _require_int(raw["buying_power_ratio"], "buying_power_ratio")
+    short_sales = loaded_defaults.short_sales
+    if "short_sales" in raw and raw["short_sales"] is not None:
+        if type(raw["short_sales"]) is not bool:
+            raise ConfigError("short_sales must be a boolean")
+        short_sales = raw["short_sales"]
+
+    if starting_cash < 0:
+        raise ConfigError("starting_cash cannot be negative")
+    if starting_position < 0:
+        raise ConfigError("starting_position cannot be negative")
+    if buying_power_ratio <= 0:
+        raise ConfigError("buying_power_ratio must be positive")
+    if short_sales:
+        raise ConfigError("short_sales must be false in v1")
+
+    return ParticipantAccountConfig(
+        starting_cash=starting_cash,
+        starting_position=starting_position,
+        buying_power_ratio=buying_power_ratio,
+        short_sales=short_sales,
+        source_path=account_path,
+    )
+
+
+def _load_participants(raw: object, scenario_dir: Path) -> tuple[ParticipantSpec, ...]:
+    if not isinstance(raw, list) or not raw:
+        raise ConfigError("participants must be a non-empty list")
+    defaults = load_exchange_settings().accounts
+    specs: list[ParticipantSpec] = []
+    seen: set[str] = set()
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict):
+            raise ConfigError(f"participants[{index}] must be a mapping")
+        strategy_name = item.get("strategy_name")
+        if not isinstance(strategy_name, str) or not strategy_name:
+            raise ConfigError(f"participants[{index}].strategy_name must be a string")
+        if strategy_name not in PLACEHOLDER_STRATEGIES:
+            allowed = ", ".join(sorted(PLACEHOLDER_STRATEGIES))
+            raise ConfigError(
+                f"participants[{index}].strategy_name must be one of: {allowed}"
+            )
+        instance = _require_int(item.get("instance"), f"participants[{index}].instance")
+        if instance <= 0:
+            raise ConfigError(f"participants[{index}].instance must be positive")
+        participant_id = participant_id_for(strategy_name, instance)
+        if participant_id in seen:
+            raise ConfigError(f"duplicate participant {participant_id}")
+        seen.add(participant_id)
+
+        wake_interval_ms = _require_int(
+            item.get("wake_interval_ms"), f"participants[{index}].wake_interval_ms"
+        )
+        if wake_interval_ms <= 0:
+            raise ConfigError(f"participants[{index}].wake_interval_ms must be positive")
+        first_wake_ms = 0
+        if "first_wake_ms" in item and item["first_wake_ms"] is not None:
+            first_wake_ms = _require_int(
+                item["first_wake_ms"], f"participants[{index}].first_wake_ms"
+            )
+        if first_wake_ms < 0:
+            raise ConfigError(f"participants[{index}].first_wake_ms cannot be negative")
+
+        account_yaml = item.get("account_yaml")
+        if not isinstance(account_yaml, str) or not account_yaml:
+            raise ConfigError(f"participants[{index}].account_yaml must be a path")
+        account_path = Path(account_yaml)
+        if not account_path.is_absolute():
+            account_path = scenario_dir / account_path
+        account = load_participant_account(account_path, defaults)
+        specs.append(
+            ParticipantSpec(
+                strategy_name=strategy_name,
+                instance=instance,
+                participant_id=participant_id,
+                wake_interval_ms=wake_interval_ms,
+                first_wake_ms=first_wake_ms,
+                account=account,
+            )
+        )
+    return tuple(specs)
 
 
 def _load_participant_settings(raw: object | None) -> ParticipantSettings:
