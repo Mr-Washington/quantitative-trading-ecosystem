@@ -372,7 +372,12 @@ class AccountLedger:
 
 
 def _buy_reserve_price(order: Order) -> int:
-    """Reserve the original limit so an LULD reprice does not free buying power."""
+    """Reserve enough for the original limit and the current working price.
+
+    A through-band reprice must not free buying power. A far-side buy that is
+    repriced up to the lower band must reserve the working price it can pay.
+    """
+    reserved = order.price
     if order.limit_price is not None:
-        return order.limit_price
-    return order.price
+        reserved = max(reserved, order.limit_price)
+    return reserved

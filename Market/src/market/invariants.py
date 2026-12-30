@@ -824,25 +824,23 @@ def _check_luld_bands(
         )
     for side in (Side.BUY, Side.SELL):
         for order in runner.book.resting_orders(side):
-            if order.price < luld.lower_band or order.price > luld.upper_band:
+            # Through-band resting prices are illegal. A far-side price may
+            # remain after a later band move left that resting order alone.
+            if side is Side.BUY and order.price > luld.upper_band:
                 _fail(
                     failures,
                     "luld_working_prices_inside_bands",
                     (
-                        f"{order.order_id} working price {order.price} is outside "
-                        f"{luld.lower_band}-{luld.upper_band}"
+                        f"{order.order_id} buy working price {order.price} is above "
+                        f"the upper band {luld.upper_band}"
                     ),
                 )
-            original = order.limit_price if order.limit_price is not None else order.price
-            if side is Side.BUY and original > luld.upper_band and order.price != luld.upper_band:
+            if side is Side.SELL and order.price < luld.lower_band:
                 _fail(
                     failures,
                     "luld_working_prices_inside_bands",
-                    f"{order.order_id} buy through the band is not working at the upper band",
-                )
-            if side is Side.SELL and original < luld.lower_band and order.price != luld.lower_band:
-                _fail(
-                    failures,
-                    "luld_working_prices_inside_bands",
-                    f"{order.order_id} sell through the band is not working at the lower band",
+                    (
+                        f"{order.order_id} sell working price {order.price} is below "
+                        f"the lower band {luld.lower_band}"
+                    ),
                 )

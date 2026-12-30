@@ -418,6 +418,14 @@ def test_feed_rebuild_mismatch_fails() -> None:
 def test_luld_price_outside_band_fails() -> None:
     runner, result = _scripted_book_runner()
     resting = runner.book.resting_orders(Side.SELL)[0]
-    runner.book.reprice(resting.order_id, runner.gateway.luld.upper_band + 1)
+    runner.book.reprice(resting.order_id, runner.gateway.luld.lower_band - 1)
     report = check_run(runner, result)
     assert "luld_working_prices_inside_bands" in report.failed_names()
+
+
+def test_luld_far_side_resting_price_is_allowed() -> None:
+    runner, result = _scripted_book_runner()
+    resting = runner.book.resting_orders(Side.SELL)[0]
+    runner.book.reprice(resting.order_id, runner.gateway.luld.upper_band + 1)
+    report = check_run(runner, result)
+    assert "luld_working_prices_inside_bands" not in report.failed_names()

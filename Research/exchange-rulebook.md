@@ -32,7 +32,7 @@ Mark-to-market is position times last trade price for the symbol, or the scenari
 
 On the valid path, after matching, the residual rule, and account updates, the event log publishes `OrderAccepted` first, then zero or more `TradeExecuted` events in fill order. `OrderAccepted` carries remaining quantity so consumers can tell whether anything rested; there is no separate resting event.
 
-The instrument is the stock `JPM`. Prices are integer ticks. Tick size defaults to 1 and is configurable. Price bands use the simulation [limit-up limit-down](#limit-up-limit-down) rules. Bands apply for the whole session. An incoming limit order priced through a band is repriced to the band and keeps its time priority. The [LULD flow](#luld-flow) diagram shows reference price, band floor, order handling, limit state, and resume.
+The instrument is the stock `JPM`. Prices are integer ticks. Tick size defaults to 1 and is configurable. Price bands use the simulation [limit-up limit-down](#limit-up-limit-down) rules. Bands apply for the whole session. An incoming limit order priced outside the band is repriced to the band and keeps its time priority. The [LULD flow](#luld-flow) diagram shows reference price, band floor, order handling, limit state, and resume.
 
 A reader uses these rules, including the [limit-up limit-down](#limit-up-limit-down) rules, to predict the exchange path.
 
@@ -177,7 +177,9 @@ Floor both band prices to a whole tick. Example: reference 101 and a 5% band giv
 
 Ordinary reference-price updates require at least a 1% move, and a new reference price lasts at least 30 seconds.
 
-A limit order priced through the band is repriced to the band. It is not rejected and not cancelled. A buy limit priced above the upper band is repriced to the upper band. A sell limit priced below the lower band is repriced to the lower band. The order keeps its time priority. Do not add a new sequence number. If the band later includes the original limit, restore that original limit. The order still keeps its time priority.
+An incoming limit order priced outside the band is repriced to the band. It is not rejected and not cancelled. A buy limit priced above the upper band, and a sell limit priced above the upper band, are repriced to the upper band. A sell limit priced below the lower band, and a buy limit priced below the lower band, are repriced to the lower band. The order keeps its time priority. Do not add a new sequence number.
+
+A limit that was already resting before a band change stays at its working price when that working price is now on the far side of the new band. Do not reprice or cancel it merely because the new band no longer includes it. When the band shifts, reprice a resting buy whose working price is above the new upper band down to the upper band, and reprice a resting sell whose working price is below the new lower band up to the lower band. Keep time priority. Do not add a new sequence number. Those through-band reprices keep the best bid and best offer tradable across the band shift. If the band later includes the original limit, restore that original limit. The order still keeps its time priority.
 
 A market order trades only at or inside the band. The collar is the same as the band. There is no separate NYSE collar percentage. Unfilled market quantity that cannot trade inside the band is cancelled.
 
@@ -209,9 +211,9 @@ flowchart TD
   floor["Floor both band prices to a whole tick"]
   bands["Bands apply for the whole session"]
   order{"Incoming order"}
-  limit["Limit order priced through the band"]
+  limit["Incoming limit priced outside the band"]
   reprice["Reprice to the band. Do not reject or cancel.<br/>Keep time priority. Do not add a sequence number."]
-  restore["If the band later includes the original limit, restore it"]
+  restore["Resting far-side price stays after a band change.<br/>Through-band resting buys above the upper band<br/>and sells below the lower band are repriced.<br/>If the band later includes the original limit, restore it"]
   market["Market order"]
   stop["Trade only at or inside the band. Collar equals the band."]
   cancel["Cancel unfilled quantity that cannot trade inside the band"]
