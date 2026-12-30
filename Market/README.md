@@ -14,7 +14,12 @@ Project defaults live in [Config](../Config/README.md) (`starting_cash`, `buying
 .venv/bin/python -m pytest -q
 .venv/bin/python experiments/run_scenario.py baseline --session-ms 3000
 .venv/bin/python experiments/run_scenario.py heavy_submission --session-ms 2000
+.venv/bin/python experiments/run_gate.py
+.venv/bin/python experiments/run_gate.py --session-ms 1000
+.venv/bin/python experiments/run_gate.py --scenarios baseline,occasional_cancels --session-ms 1000
 ```
+
+The replay gate defaults to the YAML session length. `--session-ms 1000` is allowed for a short gate run. YAML `session_length_ms` stays 600000 unless a scenario file says otherwise.
 
 Requires Python >= 3.11. Dependencies: PyYAML, matplotlib (see `pyproject.toml`).
 
@@ -38,7 +43,10 @@ Requires Python >= 3.11. Dependencies: PyYAML, matplotlib (see `pyproject.toml`)
 | `src/market/runner.py` | Clock, wakes, scripted registration, feed wiring |
 | `tests/` | Book, match, gateway, accounts, config, market data, runner, replay, participants, metrics |
 | `src/market/luld.py` | Whole-session bands, limit state, and pause |
-| `experiments/run_scenario.py` | Named scenario: profile, book, accounts, replay, explanation |
+| `src/market/invariants.py` | Finished-run accounting, book, matching, and feed checks |
+| `src/market/replay_gate.py` | Named-scenario replay, feed rebuild, and invariant gate |
+| `experiments/run_scenario.py` | Named scenario: profile, book, accounts, replay, invariants |
+| `experiments/run_gate.py` | Configurable named-scenario replay gate |
 | `notebooks/market_analysis.ipynb` | Analysis stub |
 
 Build order and completion lines: [Research/milestones.md](../Research/milestones.md). Post-run report: [Research/project-1-milestone-report.md](../Research/project-1-milestone-report.md).

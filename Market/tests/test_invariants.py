@@ -5,7 +5,12 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import replace
 
-from market.config import ScenarioConfig, default_participant_settings
+from market.config import (
+    ScenarioConfig,
+    default_participant_settings,
+    default_scenario_dir,
+    load_scenario,
+)
 from market.gateway import OrderRequest
 from market.invariants import CHECKED_INVARIANTS, check_run
 from market.market_data import IncrementalUpdate
@@ -127,6 +132,18 @@ def test_valid_short_run_passes_checker() -> None:
 
 def test_valid_scripted_cancel_run_passes_checker() -> None:
     runner, result = _scripted_book_runner()
+    report = check_run(runner, result)
+    assert report.ok, report.failures
+
+
+def test_partial_fill_then_cancel_passes_checker() -> None:
+    scenario = replace(
+        load_scenario(default_scenario_dir() / "occasional_cancels.yaml"),
+        session_length_ms=1000,
+    )
+    runner = SimulationRunner(scenario)
+    runner.register_scripted_participants()
+    result = runner.run()
     report = check_run(runner, result)
     assert report.ok, report.failures
 
