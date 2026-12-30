@@ -13,6 +13,7 @@ Read the [exchange rulebook](exchange-rulebook.md) before changing matching or a
 | [LULD flow](exchange-rulebook.md#luld-flow) | Diagram of reference price, band floor, order handling, limit state, and resume |
 | [Learning topics](learning-topics.md) | Study notes: microstructure, book, time, accounts, data, tests |
 | [Milestones](milestones.md) | Build order; milestones 1–8 marked done when complete |
+| [Project 1b milestones](milestones_1b.md) | Approved Project 1b stages, settled decisions, completion checks, and review stops |
 | [Project 1 milestone report](project-1-milestone-report.md) | Runs, trading snippet, scenarios, benchmarks ([PDF](project-1-milestone-report.pdf); regenerate via [`_render_milestone_report_pdf.py`](_render_milestone_report_pdf.py)) |
 | [Future milestones](future-milestones.md) | Phases after the eight local milestones; local engine stays the correctness reference |
 | [AWS architecture](aws-architecture.md) | Future AWS shape; single primary matcher per instrument |
