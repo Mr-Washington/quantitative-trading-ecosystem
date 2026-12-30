@@ -527,37 +527,29 @@ def _check_cancels(
                 f"cancelled order {order.order_id} still rests with no remaining quantity",
             )
 
-    seen_dead: set[str] = set()
-    for event in events:
-        payload = dict(event.payload)
-        if event.event_type is EventType.CANCEL_ORDER:
-            order_id = str(payload.get("order_id") or "")
-            remaining = int(payload.get("remaining_quantity") or 0)
-            if remaining == 0:
-                seen_dead.add(order_id)
-            continue
-        if event.event_type is EventType.ORDER_ACCEPTED:
-            status = str(payload.get("status") or "")
-            remaining = int(payload.get("remaining_quantity") or 0)
-            if status == "filled" or remaining == 0:
-                seen_dead.add(str(payload.get("order_id") or ""))
-            continue
-        if event.event_type is EventType.TRADE_EXECUTED:
-            for key in ("resting_order_id", "incoming_order_id"):
-                order_id = str(payload.get(key) or "")
-                replayed = replay.orders.get(order_id)
-                if replayed is not None and replayed.remaining_quantity == 0:
-                    seen_dead.add(order_id)
-            continue
-        if event.event_type is EventType.ORDER_REJECTED and payload.get("cancel"):
-            order_id = str(payload.get("order_id") or "")
-            # A cancel of a live order must succeed. A cancel of a dead order must reject.
-            continue
-
-    # Second pass: after an order is dead, a later successful CancelOrder is a violation.
+    # Walk live remaining as history unfolds. Final replay remaining is not
+    # enough: a partial fill can later be cancelled while the order is still live.
+    # Accepted remaining is already post-match, so later trades reduce the resting side.
+    live_remaining: dict[str, int] = {}
     dead_now: set[str] = set()
     for event in events:
         payload = dict(event.payload)
+        if event.event_type is EventType.ORDER_ACCEPTED:
+            order_id = str(payload.get("order_id") or "")
+            remaining = int(payload.get("remaining_quantity") or 0)
+            status = str(payload.get("status") or "")
+            live_remaining[order_id] = remaining
+            if remaining <= 0 or status in {"filled", "cancelled"}:
+                dead_now.add(order_id)
+            continue
+        if event.event_type is EventType.TRADE_EXECUTED:
+            resting_id = str(payload.get("resting_order_id") or "")
+            quantity = int(payload.get("quantity") or 0)
+            if resting_id in live_remaining:
+                live_remaining[resting_id] = live_remaining[resting_id] - quantity
+                if live_remaining[resting_id] <= 0:
+                    dead_now.add(resting_id)
+            continue
         if event.event_type is EventType.CANCEL_ORDER:
             order_id = str(payload.get("order_id") or "")
             remaining = int(payload.get("remaining_quantity") or 0)
@@ -571,21 +563,9 @@ def _check_cancels(
                 )
             if full_cancel:
                 dead_now.add(order_id)
-        elif event.event_type is EventType.ORDER_REJECTED and payload.get("cancel"):
-            order_id = str(payload.get("order_id") or "")
-            if order_id in replay.orders and order_id not in dead_now:
-                live = replay.orders[order_id]
-                if live.resting and live.remaining_quantity > 0:
-                    # Live at the end of replay; a reject during the run is still valid
-                    # if the order was already dead at that moment. History order is enough
-                    # when a later CancelOrder succeeded.
-                    pass
-        elif event.event_type is EventType.TRADE_EXECUTED:
-            for key in ("resting_order_id", "incoming_order_id"):
-                order_id = str(payload.get(key) or "")
-                replayed = replay.orders.get(order_id)
-                if replayed is not None and order_id in replay.dead_ids:
-                    dead_now.add(order_id)
+                live_remaining[order_id] = 0
+            elif remaining > 0:
+                live_remaining[order_id] = remaining
 
     # If history shows a cancel reject, that is the decided repeated/unknown path.
     # A successful cancel of an id that never rested and was never accepted is a violation.
@@ -844,25 +824,23 @@ def _check_luld_bands(
         )
     for side in (Side.BUY, Side.SELL):
         for order in runner.book.resting_orders(side):
-            if order.price < luld.lower_band or order.price > luld.upper_band:
+            # Through-band resting prices are illegal. A far-side price may
+            # remain after a later band move left that resting order alone.
+            if side is Side.BUY and order.price > luld.upper_band:
                 _fail(
                     failures,
                     "luld_working_prices_inside_bands",
                     (
-                        f"{order.order_id} working price {order.price} is outside "
-                        f"{luld.lower_band}-{luld.upper_band}"
+                        f"{order.order_id} buy working price {order.price} is above "
+                        f"the upper band {luld.upper_band}"
                     ),
                 )
-            original = order.limit_price if order.limit_price is not None else order.price
-            if side is Side.BUY and original > luld.upper_band and order.price != luld.upper_band:
+            if side is Side.SELL and order.price < luld.lower_band:
                 _fail(
                     failures,
                     "luld_working_prices_inside_bands",
-                    f"{order.order_id} buy through the band is not working at the upper band",
-                )
-            if side is Side.SELL and original < luld.lower_band and order.price != luld.lower_band:
-                _fail(
-                    failures,
-                    "luld_working_prices_inside_bands",
-                    f"{order.order_id} sell through the band is not working at the lower band",
+                    (
+                        f"{order.order_id} sell working price {order.price} is below "
+                        f"the lower band {luld.lower_band}"
+                    ),
                 )

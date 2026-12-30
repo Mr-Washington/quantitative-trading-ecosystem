@@ -136,7 +136,11 @@ class LuldController:
         return changes
 
     def sync_resting(self, book: OrderBook) -> list[tuple[str, int]]:
-        """Reprice through the band, or restore the original limit. Keep arrival."""
+        """Reprice through-band resting limits, or restore the original limit.
+
+        A resting far-side price stays where it is when a later band move no
+        longer includes it. Arrival sequence is unchanged.
+        """
         changes: list[tuple[str, int]] = []
         if not self.enabled:
             return changes
@@ -149,11 +153,12 @@ class LuldController:
         return changes
 
     def reprice_incoming_limit(self, side_is_buy: bool, price: int) -> int:
+        """Clamp an incoming limit to the current band on both sides."""
         if not self.enabled or self.paused:
             return price
-        if side_is_buy and price > self.upper_band:
+        if price > self.upper_band:
             return self.upper_band
-        if not side_is_buy and price < self.lower_band:
+        if price < self.lower_band:
             return self.lower_band
         return price
 
@@ -185,13 +190,13 @@ class LuldController:
 
         assert isinstance(order, Order)
         original = order.limit_price if order.limit_price is not None else order.price
-        if order.side is Side.BUY:
-            if original > self.upper_band:
-                return self.upper_band
+        if self.lower_band <= original <= self.upper_band:
             return original
-        if original < self.lower_band:
+        if order.side is Side.BUY and order.price > self.upper_band:
+            return self.upper_band
+        if order.side is Side.SELL and order.price < self.lower_band:
             return self.lower_band
-        return original
+        return order.price
 
     def _maybe_start_limit_state(self, timestamp: int, book: OrderBook) -> None:
         if self._limit_state_started_at is not None or self.paused:

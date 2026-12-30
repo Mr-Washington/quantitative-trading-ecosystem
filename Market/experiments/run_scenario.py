@@ -22,6 +22,7 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from market.config import ScenarioConfig, default_scenario_dir, load_scenario
+from market.invariants import check_run
 from market.metrics import write_diagnostic_plots
 from market.models import Side
 from market.runner import FinalState, RunResult, SimulationRunner
@@ -85,7 +86,10 @@ def main(argv: list[str] | None = None) -> int:
     replay_matched = (
         result.final_state == replay_result.final_state
         and result.history == replay_result.history
+        and runner.event_log.history() == replay_runner.event_log.history()
     )
+    invariant_report = check_run(runner, result)
+    invariants_ok = invariant_report.ok
 
     plots = write_diagnostic_plots(
         result.market_data,
@@ -100,6 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         scenario=scenario,
         result=result,
         replay_matched=replay_matched,
+        invariants_ok=invariants_ok,
         profile_path=profile_path,
     )
     explanation_path = output_dir / f"{name}_explanation.txt"
@@ -115,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         *result.metrics.summary_lines(),
         f"profile={profile_path}",
         f"replay_matched={replay_matched}",
+        f"invariants_ok={invariants_ok}",
         f"explanation={explanation_path}",
         "book:",
         *book_lines,
@@ -128,6 +134,13 @@ def main(argv: list[str] | None = None) -> int:
     print("\n".join(lines))
     if not replay_matched:
         print("ERROR: replay did not match the first final state", file=sys.stderr)
+        return 1
+    if not invariants_ok:
+        detail = "; ".join(
+            f"{failure.name}: {failure.detail}"
+            for failure in invariant_report.failures
+        )
+        print(f"ERROR: invariant check failed: {detail}", file=sys.stderr)
         return 1
     return 0
 
@@ -193,6 +206,7 @@ def _explanation(
     scenario: ScenarioConfig,
     result: RunResult,
     replay_matched: bool,
+    invariants_ok: bool,
     profile_path: Path,
 ) -> str:
     trades = [
@@ -214,6 +228,7 @@ def _explanation(
             f"Accounts reconciled: {result.metrics.accounts_reconcile}.",
             f"Replay of the same config and seed matched the first final state: "
             f"{replay_matched}.",
+            f"Invariant checker reported no violation: {invariants_ok}.",
             f"A profile of the local run was written before any speed work: {profile_path}.",
             "Each accepted order was validated, matched in price-time order, "
             "then accounts and events were updated. Quantity decrease keeps FIFO; "

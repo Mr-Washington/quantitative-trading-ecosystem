@@ -127,14 +127,89 @@ def test_original_limit_is_restored_when_band_includes_it() -> None:
     assert restored.arrival_sequence == posted.order.arrival_sequence
 
 
+def test_incoming_far_side_limit_is_repriced_to_the_band() -> None:
+    gw = _gateway()
+    gw.ledger.ensure_account(ParticipantId("Buyer1"))
+    gw.ledger.ensure_account(ParticipantId("Seller1"), position=10)
+
+    bid = gw.submit(_limit("Buyer1", Side.BUY, 90, 2, 1))
+    ask = gw.submit(_limit("Seller1", Side.SELL, 110, 2, 2))
+    assert bid.order is not None and ask.order is not None
+    assert bid.order.price == 95
+    assert bid.order.limit_price == 90
+    assert ask.order.price == 105
+    assert ask.order.limit_price == 110
+    assert gw.book.best_bid() == 95
+    assert gw.book.best_ask() == 105
+
+
+def test_resting_far_side_limit_stays_after_band_move() -> None:
+    gw = _gateway()
+    gw.ledger.ensure_account(ParticipantId("Buyer1"))
+    posted = gw.submit(_limit("Buyer1", Side.BUY, 100, 1, 1))
+    assert posted.order is not None
+    arrival = posted.order.arrival_sequence
+
+    gw.luld.reference_price = 110.0
+    gw.luld.lower_band, gw.luld.upper_band = compute_bands(110, 5, 1)
+    gw.luld.sync_resting(gw.book)
+    left = gw.book.get(posted.order.order_id)
+    assert left is not None
+    assert left.price == 100
+    assert left.arrival_sequence == arrival
+    assert gw.book.best_bid() == 100
+
+
+def test_resting_through_band_limit_is_repriced_after_band_shift() -> None:
+    buy_gw = _gateway()
+    buy_gw.ledger.ensure_account(ParticipantId("Buyer1"))
+    buy = buy_gw.submit(_limit("Buyer1", Side.BUY, 110, 1, 1))
+    assert buy.order is not None
+    assert buy.order.price == 105
+    buy_arrival = buy.order.arrival_sequence
+
+    buy_gw.luld.reference_price = 100.0
+    buy_gw.luld.lower_band, buy_gw.luld.upper_band = 96, 100
+    buy_gw.luld.sync_resting(buy_gw.book)
+    moved_buy = buy_gw.book.get(buy.order.order_id)
+    assert moved_buy is not None
+    assert moved_buy.price == 100
+    assert moved_buy.arrival_sequence == buy_arrival
+    assert buy_gw.book.best_bid() == 100
+
+    sell_gw = _gateway()
+    sell_gw.ledger.ensure_account(ParticipantId("Seller1"), position=10)
+    sell = sell_gw.submit(_limit("Seller1", Side.SELL, 90, 1, 1))
+    assert sell.order is not None
+    assert sell.order.price == 95
+    sell_arrival = sell.order.arrival_sequence
+
+    sell_gw.luld.reference_price = 100.0
+    sell_gw.luld.lower_band, sell_gw.luld.upper_band = 96, 100
+    sell_gw.luld.sync_resting(sell_gw.book)
+    moved_sell = sell_gw.book.get(sell.order.order_id)
+    assert moved_sell is not None
+    assert moved_sell.price == 96
+    assert moved_sell.arrival_sequence == sell_arrival
+    assert sell_gw.book.best_ask() == 96
+
+
 def test_market_order_stops_outside_band_and_cancels_residual() -> None:
     gw = _gateway()
     seller = ParticipantId("Seller1")
     buyer = ParticipantId("Buyer1")
     gw.ledger.ensure_account(seller, position=10)
     gw.ledger.ensure_account(buyer)
-    gw.submit(_limit("Seller1", Side.SELL, 105, 2, 1))
-    gw.submit(_limit("Seller1", Side.SELL, 106, 2, 2))
+    gw.submit(_limit("Seller1", Side.SELL, 104, 2, 1))
+    outside = gw.submit(_limit("Seller1", Side.SELL, 105, 2, 2))
+    assert outside.order is not None
+
+    gw.luld.reference_price = 100.0
+    gw.luld.lower_band, gw.luld.upper_band = 95, 104
+    gw.luld.sync_resting(gw.book)
+    left = gw.book.get(outside.order.order_id)
+    assert left is not None
+    assert left.price == 105
 
     result = gw.submit(
         OrderRequest(
@@ -148,7 +223,7 @@ def test_market_order_stops_outside_band_and_cancels_residual() -> None:
     assert result.order is not None
     assert result.order.executed_quantity == 2
     assert result.order.status is OrderStatus.PARTIALLY_FILLED
-    assert gw.book.best_ask() == 106
+    assert gw.book.best_ask() == 105
 
 
 def test_limit_state_starts_on_upper_band_bid_and_ends_when_quotes_leave() -> None:

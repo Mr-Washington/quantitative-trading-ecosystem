@@ -27,6 +27,8 @@ A multi-strategy local scenario runs, replays, and explains itself, and the late
 2. **Session length.** The default session length stays the YAML value. The replay gate may use a 1000 ms session.
 3. **LULD on the gate.** The gate has no dedicated LULD sequence. Existing unit tests still cover decided LULD rules.
 
+**LULD far-side and through-band repricing.** An incoming limit outside the band is repriced to the band: a buy below the lower band goes to the lower band, and a sell above the upper band goes to the upper band. Through-band incoming reprice stays. A limit already resting before a band change stays at its working price when that price is now on the far side. When the band shifts, a resting buy above the new upper band is repriced down to the upper band, and a resting sell below the new lower band is repriced up to the lower band, keeping time priority. If the band later includes the original limit, restore that original limit. The invariant checker fails a resting buy above the current upper band or a resting sell below the current lower band, and does not fail a resting far-side price left alone after a band change.
+
 The invariant checker is approved. The named-scenario replay gate is approved and must be configurable for different named scenarios.
 
 ### Stage 2
@@ -55,7 +57,7 @@ Stop after this stage. Do not start the multi-strategy controller until this gat
 
 **Description.** One checker that a finished local run can call. It reports whether accounting, book, matching, and market-data invariants from the rulebook and [data models and invariants](data-models-and-invariants.md) hold.
 
-**Scope.** Add a checker that a run can fail on. Cover remaining quantity, fill quantity, trade-to-executed reconciliation, cash and position offsets, rejected orders leaving the book unchanged, cancel of a live order, repeated cancel rejection, FIFO quantity decrease, cancel-and-new quantity increase, an uncrossed resting book, limit-only residuals, no empty price levels, ledger open orders matching the book and reserves, feed rebuild matching the live book, and LULD working prices at or inside the current bands. The checker inspects state and history. It does not trade.
+**Scope.** Add a checker that a run can fail on. Cover remaining quantity, fill quantity, trade-to-executed reconciliation, cash and position offsets, rejected orders leaving the book unchanged, cancel of a live order, repeated cancel rejection, FIFO quantity decrease, cancel-and-new quantity increase, an uncrossed resting book, limit-only residuals, no empty price levels, ledger open orders matching the book and reserves, feed rebuild matching the live book, and LULD through-band working prices: a resting buy must not sit above the current upper band, and a resting sell must not sit below the current lower band. A resting far-side price left alone after a band change is allowed. The checker inspects state and history. It does not trade.
 
 Out of scope: fees, position limits, auctions, min/max quantity values, strategy P&L, AWS, a dedicated LULD gate sequence, any new trading rule, and pass/fail thresholds on accepted orders, rejected orders, or cancel counts.
 
@@ -69,7 +71,7 @@ Out of scope: fees, position limits, auctions, min/max quantity values, strategy
 
 **Scope.** Wire the 1.1 checker into a named-scenario path that can take a configurable list of scenario names. Reconcile with event history or with the event log when either produces the same result. Keep the YAML session length as the default. Allow the replay gate to use a 1000 ms session. Do not add a dedicated LULD sequence. Do not require event-log reconstruction as a separate gate. Extend `run_scenario.py` so a named run prints the invariant result next to replay.
 
-Out of scope: new participant types, feed-only observation, process split, latency hooks, changing LULD, matching, or account rules, treating scenario outcome counts as defects, and changing the YAML default session length.
+Out of scope: new participant types, feed-only observation, process split, latency hooks, matching or account-rule changes beyond the decided LULD far-side and through-band reprice, treating scenario outcome counts as defects, and changing the YAML default session length. The decided LULD reprice is recorded with the Stage 1 decisions and in the rulebook.
 
 **Completion check.** The gate accepts a configurable named-scenario list. Each chosen scenario, replayed from the same parameters and seed, produces the same result. Feed rebuild matches the live book. The invariant checker reports no violation. A gate run may use a 1000 ms session. The YAML default session length is unchanged. The same command can be run by hand from `Market/`.
 

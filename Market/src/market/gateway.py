@@ -514,10 +514,18 @@ class Gateway:
         if request.side is Side.BUY:
             if request.order_type is OrderType.MARKET and self.book.best_ask() is None:
                 return "market buy rejected: ask book is empty"
+            reserve_price = request.price
+            if (
+                request.order_type is OrderType.LIMIT
+                and self.luld.enabled
+                and not self.luld.paused
+            ):
+                working = self.luld.reprice_incoming_limit(True, request.price)
+                reserve_price = max(request.price, working)
             try:
                 reserve = self.ledger.required_buy_reserve(
                     order_type=request.order_type,
-                    price=request.price,
+                    price=reserve_price,
                     quantity=request.quantity,
                     best_ask=self.book.best_ask(),
                 )

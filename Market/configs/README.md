@@ -8,7 +8,7 @@ Used by `SimulationRunner.from_scenario` / `register_scripted_participants` and 
 .venv/bin/python experiments/run_scenario.py baseline --session-ms 3000
 ```
 
-`--session-ms` overrides `session_length_ms` for short demos (YAML default is 600,000 ms).
+`--session-ms` overrides `session_length_ms` for short demos (YAML default is 600,000 ms). The replay gate uses the same YAML default unless `--session-ms` is passed; `1000` is an allowed gate session.
 
 ## Shared fields
 

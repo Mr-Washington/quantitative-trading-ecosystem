@@ -26,3 +26,5 @@ def test_named_scenario_profiles_replays_and_explains(tmp_path: Path) -> None:
     assert "book:" in summary_text
     assert "accounts:" in summary_text
     assert "replay_matched=True" in summary_text
+    assert "invariants_ok=True" in summary_text
+    assert "Invariant checker reported no violation" in text
