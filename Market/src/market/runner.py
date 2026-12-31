@@ -22,11 +22,31 @@ from market.config import (
     load_exchange_settings,
     load_scenario,
 )
-from market.gateway import CancelResult, Gateway, OrderRequest, SubmitResult
+from market.gateway import (
+    CancelResult,
+    Gateway,
+    ModifyResult,
+    OrderRequest,
+    ReduceResult,
+    SubmitResult,
+)
 from market.market_data import MarketDataFeed, MarketDataMessage
 from market.matching_engine import MatchingEngine
 from market.metrics import RunMetrics, compute_metrics
-from market.models import EventType, OrderId, OrderType, ParticipantId, Side
+from market.models import (
+    EventType,
+    OrderId,
+    OrderStatus,
+    OrderType,
+    ParticipantId,
+    Side,
+)
+from market.observation import (
+    LULD_FIELD_NAMES,
+    OwnOrderView,
+    ParticipantBookView,
+    PrivateState,
+)
 from market.order_book import OrderBook
 from market.scheduler import (
     EventLog,
@@ -45,7 +65,11 @@ class RunnerError(Exception):
 
 
 class WakeContext:
-    """What a participant can see and do while woken. It does not advance the clock."""
+    """What a participant can see and do while woken. It does not advance the clock.
+
+    Observation uses this participant's feed-rebuilt book view and private state.
+    The live exchange book is not on this surface.
+    """
 
     def __init__(
         self,
@@ -53,42 +77,61 @@ class WakeContext:
         participant_id: ParticipantId,
         simulated_timestamp: int,
         rng: random.Random,
+        book_view: ParticipantBookView,
     ) -> None:
         self.simulated_timestamp = simulated_timestamp
         self.participant_id = participant_id
         self.rng = rng
-        self._runner = runner
+        self.book_view = book_view
+        self._submit = runner._deliver_submit
+        self._cancel = runner._deliver_cancel
+        self._decrease = runner._deliver_decrease
+        self._increase = runner._deliver_increase
+        self._schedule = runner.scheduler.schedule_wake
+        self._private_state = runner._private_state
+        self._fundamental_value = runner._participant_fundamental_value
+        self._session_length_ms = runner.scenario.session_length_ms
 
     @property
     def best_bid(self) -> int | None:
-        return self._runner.book.best_bid()
+        return self.book_view.best_bid
 
     @property
     def best_ask(self) -> int | None:
-        return self._runner.book.best_ask()
+        return self.book_view.best_ask
 
     @property
     def fundamental_value(self) -> int:
-        return self._runner.fundamental_value
+        return self._fundamental_value(self.participant_id)
 
     @property
     def session_length_ms(self) -> int:
-        return self._runner.scenario.session_length_ms
+        return self._session_length_ms
+
+    @property
+    def private_state(self) -> PrivateState:
+        return self._private_state(self.participant_id)
+
+    @property
+    def known_luld_fields(self) -> tuple[str, ...]:
+        return LULD_FIELD_NAMES
+
+    @property
+    def luld_messages(self) -> tuple:
+        return self.book_view.luld_messages
+
+    @property
+    def last_luld_message(self):
+        return self.book_view.last_luld_message
 
     def depth_at(self, side: Side, price: int) -> int:
-        return self._runner.book.depth_at(side, price)
+        return self.book_view.depth_at(side, price)
 
     def open_order_ids(self) -> list[OrderId]:
-        account = self._runner.ledger.get(self.participant_id)
-        if account is None:
-            return []
-        return list(account.open_orders.keys())
+        return list(self.private_state.open_order_ids)
 
     def available_shares(self) -> int:
-        account = self._runner.ledger.get(self.participant_id)
-        if account is None:
-            return 0
-        return account.position - account.reserved_shares
+        return self.private_state.available_shares
 
     def submit(
         self,
@@ -106,15 +149,31 @@ class WakeContext:
             price=price,
             simulated_timestamp=self.simulated_timestamp,
         )
-        return self._runner._deliver_submit(request)
+        return self._submit(request)
 
     def cancel(self, order_id: OrderId) -> CancelResult:
-        return self._runner._deliver_cancel(
+        return self._cancel(
             self.participant_id, order_id, self.simulated_timestamp
         )
 
+    def decrease_quantity(self, order_id: OrderId, new_remaining: int) -> ReduceResult:
+        return self._decrease(
+            self.participant_id,
+            order_id,
+            new_remaining,
+            self.simulated_timestamp,
+        )
+
+    def increase_quantity(self, order_id: OrderId, new_remaining: int) -> ModifyResult:
+        return self._increase(
+            self.participant_id,
+            order_id,
+            new_remaining,
+            self.simulated_timestamp,
+        )
+
     def schedule_wake(self, timestamp: int) -> None:
-        self._runner.scheduler.schedule_wake(
+        self._schedule(
             self.participant_id, timestamp, now=self.simulated_timestamp
         )
 
@@ -206,6 +265,9 @@ class SimulationRunner:
         self.fundamental_value = scenario.starting_price
         self._fund_rng = random.Random(f"{scenario.random_seed}|fundamental")
         self._participants: dict[ParticipantId, Participant] = {}
+        self._views: dict[ParticipantId, ParticipantBookView] = {}
+        self._delivered_messages = 0
+        self._last_luld_notice: tuple[float, int, int, bool, bool] | None = None
         self._phase = "ready"
         self._scheduled_luld: set[int] = set()
 
@@ -230,6 +292,7 @@ class SimulationRunner:
         self.ledger.ensure_account(participant_id, cash=cash, position=position)
         self.scheduler.register(participant_id)
         self._participants[participant_id] = participant
+        self._views[participant_id] = ParticipantBookView()
 
     def register_scripted_participants(self) -> None:
         """Register buyer, seller, and noise from scenario participant_settings."""
@@ -327,6 +390,7 @@ class SimulationRunner:
         result = self.gateway.submit(request)
         self.market_data.observe_submit(result)
         self._schedule_luld_deadline()
+        self._publish_feed()
         return result
 
     def _deliver_cancel(
@@ -340,6 +404,7 @@ class SimulationRunner:
         )
         self.market_data.observe_cancel(result)
         self._schedule_luld_deadline()
+        self._publish_feed()
         return result
 
     def run(self) -> RunResult:
@@ -348,6 +413,8 @@ class SimulationRunner:
         self._phase = "running"
         self._schedule_luld_deadline()
         self.market_data.request_snapshot(0)
+        self._publish_luld_if_changed()
+        self._fanout_market_messages()
         session = self.scenario.session_length_ms
         previous = -1
         clock_cycle = 0
@@ -364,9 +431,11 @@ class SimulationRunner:
             for command in self.scheduler.pop_scripted(nxt):
                 self._apply_command(command)
             for participant_id in self.scheduler.take_wake_cohort(nxt):
+                self._publish_feed()
                 self._wake(participant_id, nxt)
             clock_cycle += 1
             self.market_data.on_clock_cycle(clock_cycle, self.clock)
+            self._fanout_market_messages()
         self.clock = session
         self._phase = "done"
         final = self.final_state()
@@ -462,6 +531,7 @@ class SimulationRunner:
         changes = self.gateway.advance_time(self.clock)
         self.market_data.observe_book_changes(changes)
         self._schedule_luld_deadline()
+        self._publish_feed()
 
     def _schedule_luld_deadline(self) -> None:
         deadline = self.gateway.luld.next_deadline()
@@ -485,13 +555,240 @@ class SimulationRunner:
     def _wake(self, participant_id: ParticipantId, timestamp: int) -> None:
         self.event_log.record_wake(participant_id, timestamp)
         participant = self._participants[participant_id]
+        view = self._views.get(participant_id)
+        if view is None:
+            view = ParticipantBookView()
+            self._views[participant_id] = view
+            for message in self.market_data.messages:
+                view.apply(message)
         context = WakeContext(
             self,
             participant_id,
             timestamp,
             self.scheduler.participant_rng(participant_id),
+            view,
         )
         participant.on_wake(context)
+
+    def _deliver_decrease(
+        self,
+        participant_id: ParticipantId,
+        order_id: OrderId,
+        new_remaining: int,
+        simulated_timestamp: int,
+    ) -> ReduceResult:
+        resting = self.book.get(order_id)
+        if (
+            resting is not None
+            and resting.participant_id == participant_id
+            and new_remaining > resting.remaining_quantity
+        ):
+            increased = self._deliver_increase(
+                participant_id, order_id, new_remaining, simulated_timestamp
+            )
+            return ReduceResult(
+                accepted=increased.accepted,
+                order=increased.order,
+                reason=increased.reason,
+                events=increased.events,
+                book_changes=increased.book_changes,
+            )
+        result = self.gateway.reduce_quantity(
+            participant_id,
+            order_id,
+            new_remaining,
+            simulated_timestamp=simulated_timestamp,
+        )
+        if result.accepted:
+            self.market_data.observe_reduce(result)
+        self._schedule_luld_deadline()
+        self._publish_feed()
+        return result
+
+    def _deliver_increase(
+        self,
+        participant_id: ParticipantId,
+        order_id: OrderId,
+        new_remaining: int,
+        simulated_timestamp: int,
+    ) -> ModifyResult:
+        """Increase remaining quantity as cancel-and-new through the gateway."""
+        resting = self.book.get(order_id)
+        if (
+            resting is None
+            or resting.participant_id != participant_id
+            or new_remaining <= resting.remaining_quantity
+        ):
+            modified = self.gateway.modify_quantity(
+                participant_id,
+                order_id,
+                new_remaining,
+                simulated_timestamp=simulated_timestamp,
+            )
+            if modified.accepted and modified.cancelled_order_id is None:
+                self.market_data.observe_reduce(
+                    ReduceResult(
+                        accepted=modified.accepted,
+                        order=modified.order,
+                        reason=modified.reason,
+                        events=modified.events,
+                        book_changes=modified.book_changes,
+                    )
+                )
+            self._schedule_luld_deadline()
+            self._publish_feed()
+            return modified
+
+        price = (
+            resting.limit_price if resting.limit_price is not None else resting.price
+        )
+        side = resting.side
+        order_type = resting.order_type
+        cancelled = self.gateway.cancel(
+            participant_id, order_id, simulated_timestamp=simulated_timestamp
+        )
+        self.market_data.observe_cancel(cancelled)
+        if not cancelled.accepted:
+            self._schedule_luld_deadline()
+            self._publish_feed()
+            return ModifyResult(
+                accepted=False,
+                order=cancelled.order,
+                cancelled_order_id=None,
+                reason=cancelled.reason,
+                events=cancelled.events,
+                book_changes=cancelled.book_changes,
+            )
+
+        request = OrderRequest(
+            participant_id=participant_id,
+            side=side,
+            order_type=order_type,
+            quantity=new_remaining,
+            price=price,
+            simulated_timestamp=simulated_timestamp,
+        )
+        self.event_log.record_exchange(
+            EventType.SUBMIT_ORDER,
+            simulated_timestamp,
+            {
+                "participant_id": request.participant_id,
+                "side": request.side.value,
+                "order_type": request.order_type.value,
+                "quantity": request.quantity,
+                "price": request.price,
+            },
+        )
+        submitted = self.gateway.submit(request)
+        self.market_data.observe_submit(submitted)
+        self._schedule_luld_deadline()
+        self._publish_feed()
+        return ModifyResult(
+            accepted=submitted.accepted,
+            order=submitted.order,
+            cancelled_order_id=order_id,
+            reason=submitted.reason,
+            events=[*cancelled.events, *submitted.events],
+            book_changes=(*cancelled.book_changes, *submitted.book_changes),
+        )
+
+    def _private_state(self, participant_id: ParticipantId) -> PrivateState:
+        account = self.ledger.get(participant_id)
+        if account is None:
+            return PrivateState(
+                participant_id=participant_id,
+                cash=0,
+                position=0,
+                reserved_buying_power=0,
+                reserved_shares=0,
+                available_buying_power=0,
+                available_shares=0,
+                open_order_ids=(),
+                open_orders=(),
+                fundamental_value=self._participant_fundamental_value(participant_id),
+            )
+        view = self._views.get(participant_id)
+        open_orders: list[OwnOrderView] = []
+        for order_id, reserve in account.open_orders.items():
+            status = OrderStatus.OPEN
+            if view is not None:
+                viewed = view.order_status(order_id)
+                if viewed is not None:
+                    status = OrderStatus(viewed)
+            open_orders.append(
+                OwnOrderView(
+                    order_id=order_id,
+                    side=reserve.side,
+                    price=reserve.price,
+                    remaining_quantity=reserve.remaining_quantity,
+                    status=status,
+                )
+            )
+        return PrivateState(
+            participant_id=participant_id,
+            cash=account.cash,
+            position=account.position,
+            reserved_buying_power=account.reserved_buying_power,
+            reserved_shares=account.reserved_shares,
+            available_buying_power=self.ledger.available_buying_power(participant_id),
+            available_shares=self.ledger.available_shares(participant_id),
+            open_order_ids=tuple(account.open_orders.keys()),
+            open_orders=tuple(open_orders),
+            fundamental_value=self._participant_fundamental_value(participant_id),
+        )
+
+    def _participant_fundamental_value(self, participant_id: ParticipantId) -> int:
+        # The simulation currently keeps one fair value; a wake may know its own.
+        del participant_id
+        return self.fundamental_value
+
+    def _publish_feed(self) -> None:
+        self._publish_luld_if_changed()
+        if self._phase == "running":
+            self.market_data.flush_pending(self.clock)
+        self._fanout_market_messages()
+
+    def _publish_luld_if_changed(self) -> None:
+        view = self.gateway.luld.view()
+        fingerprint = (
+            view.reference_price,
+            view.lower_band,
+            view.upper_band,
+            view.limit_state,
+            view.paused,
+        )
+        if fingerprint == self._last_luld_notice:
+            return
+        previous = self._last_luld_notice
+        if previous is None:
+            kind = "state"
+        elif view.paused and not previous[4]:
+            kind = "pause"
+        elif previous[4] and not view.paused:
+            kind = "resume"
+        else:
+            kind = "state"
+        timestamp = self.clock
+        self.market_data.publish_luld(
+            simulated_timestamp=timestamp,
+            kind=kind,
+            reference_price=view.reference_price,
+            lower_band=view.lower_band,
+            upper_band=view.upper_band,
+            limit_state=view.limit_state,
+            paused=view.paused,
+        )
+        self._last_luld_notice = fingerprint
+
+    def _fanout_market_messages(self) -> None:
+        messages = self.market_data.messages
+        if self._delivered_messages >= len(messages):
+            return
+        fresh = messages[self._delivered_messages :]
+        for view in self._views.values():
+            for message in fresh:
+                view.apply(message)
+        self._delivered_messages = len(messages)
 
     def _now(self) -> int | None:
         if self._phase == "done":

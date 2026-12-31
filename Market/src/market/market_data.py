@@ -2,7 +2,8 @@
 
 Full snapshots are emitted on demand and every ``snapshot_clock_cycles_release``
 scheduler clock cycles. Between those releases the feed emits incremental
-book deltas. A consumer rebuilds the resting book from a snapshot plus updates.
+book deltas. LULD changes are published as market messages. A consumer rebuilds
+the resting book from a snapshot plus updates.
 """
 
 from __future__ import annotations
@@ -80,7 +81,26 @@ class IncrementalUpdate:
     deltas: tuple[BookDelta, ...]
 
 
-MarketDataMessage = MarketSnapshot | IncrementalUpdate
+@dataclass(frozen=True)
+class LuldNotice:
+    """LULD market message. Participants learn LULD changes only from these."""
+
+    sequence: int
+    simulated_timestamp: int
+    clock_cycle: int
+    kind: str
+    reference_price: float
+    lower_band: int
+    upper_band: int
+    limit_state: bool
+    paused: bool
+
+    @property
+    def band_range(self) -> tuple[int, int]:
+        return (self.lower_band, self.upper_band)
+
+
+MarketDataMessage = MarketSnapshot | IncrementalUpdate | LuldNotice
 
 
 def order_view(order: Order) -> RestingOrderView:
@@ -300,6 +320,48 @@ class MarketDataFeed:
             BookDelta(kind=DeltaKind.REMOVE, order_id=str(result.order.order_id))
         )
         self.observe_book_changes(result.book_changes)
+
+    def flush_pending(self, simulated_timestamp: int) -> IncrementalUpdate | None:
+        """Publish pending increments so consumers can update before the next wake.
+
+        Snapshot cadence is unchanged: this only flushes already-observed deltas.
+        """
+        if not self._pending:
+            return None
+        before = len(self._messages)
+        self._flush_increments(simulated_timestamp, self._clock_cycle)
+        if len(self._messages) == before:
+            return None
+        published = self._messages[-1]
+        if not isinstance(published, IncrementalUpdate):
+            raise MarketDataError("flush_pending published a non-increment")
+        return published
+
+    def publish_luld(
+        self,
+        *,
+        simulated_timestamp: int,
+        kind: str,
+        reference_price: float,
+        lower_band: int,
+        upper_band: int,
+        limit_state: bool,
+        paused: bool,
+    ) -> LuldNotice:
+        """Publish one LULD market message. Does not change LULD rules."""
+        notice = LuldNotice(
+            sequence=self._allocate(),
+            simulated_timestamp=simulated_timestamp,
+            clock_cycle=self._clock_cycle,
+            kind=kind,
+            reference_price=reference_price,
+            lower_band=lower_band,
+            upper_band=upper_band,
+            limit_state=limit_state,
+            paused=paused,
+        )
+        self._messages.append(notice)
+        return notice
 
     def observe_reduce(self, result) -> None:
         if not result.accepted or result.order is None:
