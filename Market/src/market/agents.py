@@ -1,8 +1,8 @@
 """Participant agents for the multi-participant layer.
 
 Each configured participant has an agent that makes its decisions on wake.
-Milestone 2.1 uses placeholder strategies. These are not the Stage 2.3 AI agents.
-Observation still uses the current wake context. Feed-only observation is later.
+Placeholder strategies use the wake's feed-rebuilt book view and private state.
+These are not the Stage 2.3 AI agents.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ class Agent(Protocol):
 
 
 class PlaceholderBidAgent:
-    """Posts a one-lot bid at the current best bid, or one tick below the mark."""
+    """Posts a one-lot bid at the rebuilt best bid, or one tick below the mark."""
 
     def decide(self, context: WakeContext) -> None:
         mark = context.fundamental_value
@@ -35,7 +35,7 @@ class PlaceholderBidAgent:
 
 
 class PlaceholderAskAgent:
-    """Posts a one-lot ask at the current best ask, or one tick above the mark."""
+    """Posts a one-lot ask at the rebuilt best ask, or one tick above the mark."""
 
     def decide(self, context: WakeContext) -> None:
         if context.available_shares() <= 0:

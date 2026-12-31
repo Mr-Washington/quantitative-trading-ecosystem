@@ -50,7 +50,7 @@ Example fixture: [multi_placeholder.yaml](multi_placeholder.yaml) with account f
 
 ## `participant_settings`
 
-One scripted **buyer**, one **seller**, and one **noise** trader. Behavior stresses the exchange path; strategies will be replaced by agentic agents later. Participants observe the **live book** for now (`WakeContext`); switching observation to the market-data feed is a future-project change.
+One scripted **buyer**, one **seller**, and one **noise** trader. Behavior stresses the exchange path; strategies will be replaced by agentic agents later. A wake reads that participant's feed-rebuilt book view. Direct scheduler enqueue stays available for tests, LULD deadlines, and this scripted fallback.
 
 Omitted keys fall back to `default_participant_settings()` in `market.config`.
 
