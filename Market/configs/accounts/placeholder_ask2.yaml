@@ -1,0 +1,3 @@
+# Local test config for placeholder_ask2.
+# starting_position funds sells. Cash still comes from Config/accounts.yaml.
+starting_position: 100

@@ -147,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def _run_once(scenario: ScenarioConfig) -> tuple[SimulationRunner, RunResult]:
     runner = SimulationRunner(scenario)
-    runner.register_scripted_participants()
+    runner.register_scenario_participants()
     result = runner.run()
     return runner, result
 

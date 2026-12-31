@@ -256,6 +256,28 @@ class SimulationRunner:
         self.schedule_wake(seller.participant_id, 0)
         self.schedule_wake(noise.participant_id, 0)
 
+    def register_configured_participants(self) -> None:
+        """Register the multi-participant list. Each participant has an agent."""
+        from market.agents import build_configured_participant
+
+        if not self.scenario.participants:
+            raise RunnerError("scenario has no multi-participant list")
+        for spec in self.scenario.participants:
+            participant = build_configured_participant(spec)
+            self.register(
+                participant,
+                cash=spec.account.starting_cash,
+                position=spec.account.starting_position,
+            )
+            self.schedule_wake(participant.participant_id, spec.first_wake_ms)
+
+    def register_scenario_participants(self) -> None:
+        """Register the configured list, or the scripted fallback when the list is absent."""
+        if self.scenario.participants:
+            self.register_configured_participants()
+            return
+        self.register_scripted_participants()
+
     def ensure_account(
         self,
         participant_id: ParticipantId,

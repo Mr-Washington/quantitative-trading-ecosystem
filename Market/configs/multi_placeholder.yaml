@@ -1,0 +1,30 @@
+# Milestone 2.1 multi-participant fixture.
+# Scripted Stage 1 scenarios stay on participant_settings.
+# Account YAML files are local test config, not a general market rule.
+
+random_seed: 21
+starting_price: 100
+session_length_ms: 400
+snapshot_clock_cycles_release: 10
+
+participants:
+  - strategy_name: placeholder_bid
+    instance: 1
+    wake_interval_ms: 40
+    first_wake_ms: 0
+    account_yaml: accounts/placeholder_bid1.yaml
+  - strategy_name: placeholder_bid
+    instance: 2
+    wake_interval_ms: 40
+    first_wake_ms: 0
+    account_yaml: accounts/placeholder_bid2.yaml
+  - strategy_name: placeholder_ask
+    instance: 1
+    wake_interval_ms: 50
+    first_wake_ms: 0
+    account_yaml: accounts/placeholder_ask1.yaml
+  - strategy_name: placeholder_ask
+    instance: 2
+    wake_interval_ms: 50
+    first_wake_ms: 10
+    account_yaml: accounts/placeholder_ask2.yaml
